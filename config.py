@@ -78,7 +78,7 @@ SYNC_LOT_ON_DELIVERY = _b("SYNC_LOT_ON_DELIVERY", True)
 
 LOT_TITLE = _s(
     "LOT_TITLE",
-    "Вся Машина 🚘  все уровни пройдены ✅ 50м 💰  500к монет 🪙 АВТОВЫДАЧА ЗА ОТЗЫВ +Аккаунт",
+    "Вся Машина 🚘  все уровни пройдены ✅ 50м 💰  500к монет 🪙 АВТОВЫДАЧА ЗА ОТЗЫВ ещё 1 аккаунт в подарок 🎁",
 )
 LOT_DESC_FILE = _s("LOT_DESC_FILE", "lot_description.txt")
 
