@@ -65,6 +65,11 @@ def startup(client) -> None:
             delivery.reconcile_orders(client)
         except Exception as exc:
             log.warning("Не удалось сверить заказы при старте: %s", exc)
+        try:
+            # При старте всегда приводим лот к актуальной цене/складу
+            delivery.sync_lot(client)
+        except Exception as exc:
+            log.warning("Не удалось обновить лот при старте: %s", exc)
 
     stats = db.stats()
     log.info(

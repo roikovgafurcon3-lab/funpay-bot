@@ -290,13 +290,16 @@ class FunPayClient:
         ):
             _, orders = self.acc.get_sells(**kwargs)
             for o in orders:
+                raw_date = getattr(o, "date", "") or ""
+                if hasattr(raw_date, "strftime"):
+                    raw_date = raw_date.strftime("%Y-%m-%d %H:%M:%S")
                 result[str(o.id)] = NewOrderEvent(
                     order_id=str(o.id),
                     buyer=o.buyer_username,
                     amount=int(o.amount or 1),
                     price=float(o.price or 0),
                     status=getattr(o.status, "name", str(o.status)),
-                    date=getattr(o, "date", "") or "",
+                    date=str(raw_date),
                 )
         return list(result.values())
 

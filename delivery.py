@@ -22,7 +22,11 @@ _delivery_lock = threading.RLock()
 
 def _order_epoch(ev) -> float | None:
     """Дата заказа FunPay (МСК) -> unix-время. None, если дата не распознана."""
-    raw = (getattr(ev, "date", "") or "").strip()
+    raw = getattr(ev, "date", "") or ""
+    if isinstance(raw, datetime):
+        dt = raw if raw.tzinfo else raw.replace(tzinfo=timezone(timedelta(hours=3)))
+        return dt.timestamp()
+    raw = str(raw).strip()
     if not raw:
         return None
     try:
