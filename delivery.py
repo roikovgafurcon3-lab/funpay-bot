@@ -203,23 +203,50 @@ def _deliver_chat(client, order_id, buyer, amount, need, already, price) -> int:
     return sent
 
 
-def try_give_bonus(client, order_id: str) -> bool:
-    """Если по заказу есть отзыв и бонус ещё не выдан — выдаёт бонусный аккаунт."""
-    if not config.BONUS_ENABLED:
+def reply_to_review(client, order_id: str, info: dict | None = None) -> bool:
+    """Оставляет «Ответ продавца» под отзывом покупателя (один раз на заказ)."""
+    if not config.REVIEW_REPLY_ENABLED:
         return False
     order_id = str(order_id)
-    row = db.get_order_row(order_id)
-    if row is None or not row["delivered"] or row["bonus_given"]:
+    if db.get_kv(f"review_reply:{order_id}"):
         return False
-
-    try:
-        info = client.order_info(order_id)
-    except Exception as exc:
-        log.warning("Не удалось получить заказ #%s: %s", order_id, exc)
-        return False
-
+    if info is None:
+        row = db.get_order_row(order_id)
+        if row is None or not row["delivered"]:
+            return False
+        try:
+            info = client.order_info(order_id)
+        except Exception as exc:
+            log.warning("Не удалось получить заказ #%s: %s", order_id, exc)
+            return False
     if not info.get("has_review"):
         return False
+    if info.get("review_reply"):
+        # ответ уже стоит (например, оставлен вручную) — помечаем и не дублируем
+        db.set_kv(f"review_reply:{order_id}", "1")
+        return False
+
+    text = _render(
+        config.REVIEW_REPLY_FILE,
+        {"order_id": order_id, "buyer": info.get("buyer") or ""},
+    )
+    try:
+        ok = client.reply_review(order_id, text)
+    except Exception as exc:
+        log.exception("Не удалось ответить на отзыв по заказу #%s: %s", order_id, exc)
+        ok = False
+
+    if ok:
+        db.set_kv(f"review_reply:{order_id}", "1")
+        log.info("Заказ #%s: ответ продавца на отзыв опубликован (%s★)", order_id, info.get("review_stars"))
+        notifier.send(
+            f"💬 Заказ #{order_id} ({info.get('buyer')}): отзыв {info.get('review_stars')}★, ответ отправлен."
+        )
+    return ok
+
+
+def _give_bonus(client, order_id: str, info: dict) -> bool:
+    """Выдаёт бонусный аккаунт в чат, если отзыв подходит под условия."""
     stars = info.get("review_stars") or 0
     if config.BONUS_MIN_STARS and stars < config.BONUS_MIN_STARS:
         log.info("Заказ #%s: отзыв на %s★, бонус только от %s★", order_id, stars, config.BONUS_MIN_STARS)
@@ -251,3 +278,42 @@ def try_give_bonus(client, order_id: str) -> bool:
     log.info("Заказ #%s: бонус выдан (%s★)", order_id, stars)
     notifier.send(f"🎁 Заказ #{order_id} ({info.get('buyer')}): отзыв {stars}★, бонус выдан.")
     return True
+
+
+def process_review(client, order_id: str) -> None:
+    """Реакция на отзыв: «Ответ продавца» + бонусный аккаунт в чат."""
+    order_id = str(order_id)
+    row = db.get_order_row(order_id)
+    if row is None or not row["delivered"]:
+        return
+    need_reply = config.REVIEW_REPLY_ENABLED and not db.get_kv(f"review_reply:{order_id}")
+    need_bonus = config.BONUS_ENABLED and not row["bonus_given"]
+    if not (need_reply or need_bonus):
+        return
+
+    try:
+        info = client.order_info(order_id)
+    except Exception as exc:
+        log.warning("Не удалось получить заказ #%s: %s", order_id, exc)
+        return
+    if not info.get("has_review"):
+        return
+
+    if need_reply:
+        reply_to_review(client, order_id, info)
+    if need_bonus:
+        _give_bonus(client, order_id, info)
+
+
+def try_give_bonus(client, order_id: str) -> bool:
+    """Совместимость: обрабатывает отзыв (ответ + бонус), возвращает True, если бонус выдан."""
+    order_id = str(order_id)
+    row = db.get_order_row(order_id)
+    if row is None or not row["delivered"] or row["bonus_given"]:
+        return False
+    if not config.BONUS_ENABLED:
+        process_review(client, order_id)
+        return False
+    process_review(client, order_id)
+    row = db.get_order_row(order_id)
+    return bool(row and row["bonus_given"])

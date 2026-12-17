@@ -84,8 +84,8 @@ LOT_DESC_FILE = _s("LOT_DESC_FILE", "lot_description.txt")
 
 # Английская версия (FunPay требует корректный английский текст, если он заполнен).
 # Пусто = оставить то, что уже написано в лоте.
-LOT_TITLE_EN = _s("LOT_TITLE_EN", "")
-LOT_DESC_EN_FILE = _s("LOT_DESC_EN_FILE", "")
+LOT_TITLE_EN = _s("LOT_TITLE_EN", "All Cars 🚘 all levels completed ✅ 50M 💰 500K coins 🪙 AUTO-DELIVERY FOR REVIEW +1 account 🎁")
+LOT_DESC_EN_FILE = _s("LOT_DESC_EN_FILE", "lot_description_en.txt")
 
 # ===== Поднятие =====
 RAISE_INTERVAL_HOURS = _f("RAISE_INTERVAL_HOURS", 4.0)
@@ -104,6 +104,10 @@ BONUS_ENABLED = _b("BONUS_ENABLED", True)
 BONUS_MIN_STARS = _i("BONUS_MIN_STARS", 0)  # 0 = за любой отзыв
 DELIVERY_TEXT_FILE = _s("DELIVERY_TEXT_FILE", "message_delivery.txt")
 BONUS_TEXT_FILE = _s("BONUS_TEXT_FILE", "message_bonus.txt")
+
+# Ответ продавца на отзыв (как в кабинете FunPay «Ответ продавца»)
+REVIEW_REPLY_ENABLED = _b("REVIEW_REPLY_ENABLED", True)
+REVIEW_REPLY_FILE = _s("REVIEW_REPLY_FILE", "review_reply.txt")
 
 # ===== Опрос FunPay =====
 RUNNER_DELAY = _i("RUNNER_DELAY", 6)

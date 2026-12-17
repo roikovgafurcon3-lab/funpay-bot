@@ -252,6 +252,20 @@ def delivered_orders_without_bonus() -> list[str]:
             conn.close()
 
 
+def delivered_orders(limit: int = 500) -> list[str]:
+    """Все выданные заказы (новые первыми) — для проверки отзывов и ответов на них."""
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT order_id FROM orders WHERE delivered > 0 ORDER BY created_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+            return [r["order_id"] for r in rows]
+        finally:
+            conn.close()
+
+
 # ===== kv =====
 
 def get_kv(key: str, default: str | None = None) -> str | None:

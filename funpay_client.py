@@ -285,7 +285,38 @@ class FunPayClient:
             "has_review": review is not None,
             "review_stars": getattr(review, "stars", None),
             "review_text": getattr(review, "text", None),
+            "review_reply": getattr(review, "reply", None),
         }
+
+    def reply_review(self, order_id: str, text: str) -> bool:
+        """Ответ продавца на отзыв (POST orders/review, как форма «Ответ продавца» на сайте)."""
+        headers = {
+            "accept": "*/*",
+            "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "x-requested-with": "XMLHttpRequest",
+        }
+        payload = {
+            "authorId": self.acc.id,
+            "text": text,
+            "rating": "",
+            "csrf_token": self.acc.csrf_token,
+            "orderId": str(order_id),
+        }
+        try:
+            resp = self.session.post(
+                "https://funpay.com/orders/review",
+                headers=headers,
+                data=payload,
+                timeout=config.REQUEST_TIMEOUT,
+            )
+            data = resp.json()
+        except Exception as exc:
+            log.warning("Ответ на отзыв #%s: ошибка запроса: %s", order_id, exc)
+            return False
+        if data.get("error"):
+            log.warning("Ответ на отзыв #%s не отправлен: %s", order_id, data.get("msg"))
+            return False
+        return True
 
     # --- события ---
 
@@ -344,6 +375,10 @@ class DryRunClient:
         log.info("[DRY-RUN] Сообщение покупателю %s:\n%s", username, text)
         return True
 
+    def reply_review(self, order_id: str, text: str) -> bool:
+        log.info("[DRY-RUN] Ответ продавца на отзыв #%s:\n%s", order_id, text)
+        return True
+
     def get_lot_secrets(self) -> list[str]:
         return []
 
@@ -362,6 +397,7 @@ class DryRunClient:
             "has_review": True,
             "review_stars": 5,
             "review_text": "Супер!",
+            "review_reply": None,
         }
 
     def events(self):

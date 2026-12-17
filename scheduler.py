@@ -57,19 +57,19 @@ def raise_loop(client, stop_event: threading.Event) -> None:
 
 
 def review_loop(client, stop_event: threading.Event) -> None:
-    """Проверяет закрытые заказы и выдаёт бонус за отзыв."""
-    if not config.BONUS_ENABLED:
-        log.info("Бонус за отзыв отключён (BONUS_ENABLED=0)")
+    """Проверяет закрытые заказы: ответ на отзыв и бонус за отзыв."""
+    if not (config.BONUS_ENABLED or config.REVIEW_REPLY_ENABLED):
+        log.info("Отзывы не обрабатываются (BONUS_ENABLED=0 и REVIEW_REPLY_ENABLED=0)")
         return
 
     while not stop_event.is_set():
         try:
-            pending = db.delivered_orders_without_bonus()
+            pending = db.delivered_orders()
             if pending:
                 closed = set(client.closed_order_ids())
                 for order_id in pending:
                     if order_id in closed:
-                        delivery.try_give_bonus(client, order_id)
+                        delivery.process_review(client, order_id)
         except Exception as exc:
             log.warning("Ошибка проверки отзывов: %s", exc)
         stop_event.wait(config.REVIEW_POLL_INTERVAL)
