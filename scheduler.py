@@ -57,7 +57,11 @@ def raise_loop(client, stop_event: threading.Event) -> None:
 
 
 def review_loop(client, stop_event: threading.Event) -> None:
-    """Проверяет закрытые заказы: ответ на отзыв и бонус за отзыв."""
+    """Проверяет оплаченные и закрытые заказы: ответ на отзыв и бонус за отзыв.
+
+    Отзыв может появиться и у оплаченного (PAID) заказа, пока покупатель ещё
+    не нажал «Подтвердить», поэтому PAID-заказы тоже нужно проверять.
+    """
     if not (config.BONUS_ENABLED or config.REVIEW_REPLY_ENABLED):
         log.info("Отзывы не обрабатываются (BONUS_ENABLED=0 и REVIEW_REPLY_ENABLED=0)")
         return
@@ -66,9 +70,13 @@ def review_loop(client, stop_event: threading.Event) -> None:
         try:
             pending = db.delivered_orders()
             if pending:
-                closed = set(client.closed_order_ids())
+                visible = set(client.closed_order_ids())
+                try:
+                    visible.update(o.order_id for o in client.paid_orders())
+                except Exception as exc:
+                    log.warning("Не удалось получить оплаченные заказы для проверки отзывов: %s", exc)
                 for order_id in pending:
-                    if order_id in closed:
+                    if order_id in visible:
                         delivery.process_review(client, order_id)
         except Exception as exc:
             log.warning("Ошибка проверки отзывов: %s", exc)
