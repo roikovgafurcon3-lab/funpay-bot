@@ -1,0 +1,378 @@
+"""Клиент FunPay: реальный (через FunPayAPI) и тестовый (dry-run, без сети)."""
+from __future__ import annotations
+
+import logging
+import time
+from dataclasses import dataclass
+
+import config
+
+log = logging.getLogger("funpay")
+
+try:
+    from bs4 import BeautifulSoup
+except Exception:  # bs4 ставится вместе с FunPayAPI
+    BeautifulSoup = None  # type: ignore
+
+import requests
+
+try:
+    from FunPayAPI import Account, Runner
+    from FunPayAPI.common import enums, exceptions
+
+    HAS_FUNPAYAPI = True
+    FUNPAY_IMPORT_ERROR = ""
+except Exception as exc:  # библиотека не установлена или сломана
+    Account = Runner = None  # type: ignore
+    enums = exceptions = None  # type: ignore
+    HAS_FUNPAYAPI = False
+    FUNPAY_IMPORT_ERROR = str(exc)
+
+
+@dataclass
+class NewOrderEvent:
+    order_id: str
+    buyer: str
+    amount: int
+    price: float
+
+
+class FunPayClient:
+    """Настоящий клиент FunPay."""
+
+    def __init__(self) -> None:
+        if not HAS_FUNPAYAPI:
+            raise RuntimeError(
+                "FunPayAPI не установлен. Выполните:\n"
+                "  pip install --break-system-packages FunPayAPI\n"
+                f"Ошибка импорта: {FUNPAY_IMPORT_ERROR}"
+            )
+        self.acc = Account(
+            golden_key=config.GOLDEN_KEY,
+            user_agent=config.USER_AGENT,
+            requests_timeout=config.REQUEST_TIMEOUT,
+        )
+        # FunPay теперь требует cookie golden_seal (ставится на главной странице),
+        # поэтому все запросы идут через одну сессию, а не через requests.get/post библиотеки.
+        self.session = requests.Session()
+        self.session.headers.update(
+            {
+                "user-agent": config.USER_AGENT,
+                "accept-language": "ru-RU,ru;q=0.9,en;q=0.8",
+            }
+        )
+        self.session.cookies.set("golden_key", config.GOLDEN_KEY, domain="funpay.com", path="/")
+        self.acc.method = self._method
+        self.connected = False
+        self._game_id: int | None = config.CATEGORY_ID or None
+
+    def _method(self, request_method: str, api_method: str, headers: dict, payload, exclude_phpsessid: bool = False,
+                raise_not_200: bool = False) -> requests.Response:
+        """Подмена Account.method: единая сессия со всеми cookie (golden_key, PHPSESSID, golden_seal)."""
+        link = api_method if api_method.startswith("https://funpay.com") else "https://funpay.com/" + api_method
+        resp = self.session.request(
+            request_method, link, headers=headers, data=payload, timeout=config.REQUEST_TIMEOUT
+        )
+        if resp.status_code == 403:
+            raise exceptions.UnauthorizedError(resp)
+        if resp.status_code != 200 and raise_not_200:
+            raise exceptions.RequestFailedError(resp)
+        return resp
+
+    # --- сессия ---
+
+    def connect(self) -> None:
+        self.acc.get()
+        self.acc.runner = None
+        self.connected = True
+        username = getattr(self.acc, "username", None) or "аккаунт"
+        log.info("Вход на FunPay выполнен (%s)", username)
+
+    def relogin(self) -> None:
+        self.acc.get(update_phpsessid=True)
+        self.acc.runner = None
+        self.connected = True
+        log.info("Сессия FunPay обновлена")
+
+    # --- лот ---
+
+    def get_game_id(self) -> int:
+        if self._game_id:
+            return self._game_id
+        sub = self.acc.get_subcategory(enums.SubCategoryTypes.COMMON, config.SUBCATEGORY_ID)
+        if sub is None:
+            self.relogin()
+            sub = self.acc.get_subcategory(enums.SubCategoryTypes.COMMON, config.SUBCATEGORY_ID)
+        if sub is None:
+            raise RuntimeError(
+                f"Подкатегория {config.SUBCATEGORY_ID} не найдена. Проверьте SUBCATEGORY_ID в .env"
+            )
+        self._game_id = sub.category.id
+        log.info("ID игры для подкатегории %s: %s", config.SUBCATEGORY_ID, self._game_id)
+        return self._game_id
+
+    def raise_lot(self) -> tuple[bool, int]:
+        """Поднимает лот. Возвращает (успех, через сколько секунд можно повторить, если рано)."""
+        game_id = self.get_game_id()
+        try:
+            self.acc.raise_lots(game_id, subcategories=[config.SUBCATEGORY_ID])
+            return True, 0
+        except exceptions.RaiseError as exc:
+            wait = getattr(exc, "wait_time", None) or 0
+            msg = getattr(exc, "message", None) or str(exc)
+            if wait:
+                log.info("Подъём пока недоступен, ждём %s сек (%s)", wait, msg)
+                return False, int(wait)
+            log.warning("Не удалось поднять лоты: %s", msg)
+            return False, 0
+
+    def _get_lot_fields(self, lot_id: int):
+        """Читает поля лота из формы редактирования (FunPayAPI 1.1.0 ждёт JSON, FunPay отдаёт HTML)."""
+        if BeautifulSoup is None:
+            raise RuntimeError("Не установлен beautifulsoup4: pip install --break-system-packages beautifulsoup4")
+        headers = {
+            "accept": "*/*",
+            "content-type": "application/json",
+            "x-requested-with": "XMLHttpRequest",
+        }
+        resp = self.acc.method("get", f"lots/offerEdit?offer={lot_id}", headers, {}, raise_not_200=True)
+        soup = BeautifulSoup(resp.text, "html.parser")
+        form = soup.find("form", {"class": "form-offer-editor"})
+        if form is None:
+            form = soup.find("form", action=lambda v: bool(v) and "offerSave" in v)
+        if form is None:
+            raise RuntimeError("Не нашёл форму редактирования лота (возможно, сессия истекла)")
+
+        fields: dict[str, str] = {}
+        for el in form.find_all(["input", "textarea", "select"]):
+            name = el.get("name")
+            if not name:
+                continue
+            if el.name == "textarea":
+                fields[name] = el.text or ""
+            elif el.name == "select":
+                opt = el.find("option", selected=True) or el.find("option")
+                fields[name] = (opt.get("value") or "") if opt else ""
+            elif el.get("type") == "checkbox":
+                if el.has_attr("checked"):
+                    fields[name] = el.get("value") or "on"
+            else:
+                fields[name] = el.get("value") or ""
+
+        from FunPayAPI import types as fp_types
+
+        return fp_types.LotFields(int(lot_id), fields)
+
+    def update_lot(self, amount: int, create_from_template: bool = False,
+                   secrets: list[str] | None = None) -> bool:
+        """Обновляет цену/название/описание/количество лота (или создаёт новый из шаблона).
+
+        secrets — список строк "логин:пароль" для встроенной автовыдачи FunPay.
+        """
+        lot_id = config.LOT_ID
+        source_id = config.TEMPLATE_LOT_ID if create_from_template else lot_id
+        if not source_id:
+            raise RuntimeError("Задайте LOT_ID (или TEMPLATE_LOT_ID) в .env")
+        fields = self._get_lot_fields(source_id)
+        if create_from_template:
+            fields.fields["offer_id"] = "0"
+        desc = config.lot_description()
+        fields.title_ru = config.LOT_TITLE
+        fields.description_ru = desc
+        if config.LOT_TITLE_EN:
+            fields.title_en = config.LOT_TITLE_EN
+        if config.LOT_DESC_EN_FILE:
+            fields.description_en = config.lot_description_en()
+        fields.price = config.LOT_PRICE
+        fields.amount = amount
+        fields.active = True
+        if secrets is not None:
+            fields.fields["secrets"] = "\n".join(secrets)
+            fields.fields["auto_delivery"] = "on" if secrets else ""
+        self.acc.save_lot(fields)
+        if create_from_template:
+            log.warning(
+                "Лот создан из шаблона! Откройте FunPay, найдите лот и впишите его ID в LOT_ID (в .env)"
+            )
+        return True
+
+    def get_lot_secrets(self) -> list[str]:
+        """Список строк "логин:пароль" из встроенной автовыдачи лота."""
+        if not config.LOT_ID:
+            return []
+        fields = self._get_lot_fields(config.LOT_ID)
+        return [x.strip() for x in (fields.fields.get("secrets") or "").splitlines() if x.strip()]
+
+    # --- сообщения ---
+
+    def _send_message(self, chat_id, text: str) -> bool:
+        """Отправка сообщения через runner/ (своя, т.к. разбор ответа в FunPayAPI устарел)."""
+        import json
+
+        headers = {
+            "accept": "*/*",
+            "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+            "x-requested-with": "XMLHttpRequest",
+        }
+        request = {
+            "action": "chat_message",
+            "data": {"node": chat_id, "last_message": -1, "content": text or ""},
+        }
+        objects = [
+            {
+                "type": "chat_node",
+                "id": chat_id,
+                "tag": "00000000",
+                "data": {"node": chat_id, "last_message": -1, "content": ""},
+            }
+        ]
+        payload = {
+            "objects": json.dumps(objects),
+            "request": json.dumps(request),
+            "csrf_token": self.acc.csrf_token,
+        }
+        resp = self.session.post(
+            "https://funpay.com/runner/", headers=headers, data=payload, timeout=config.REQUEST_TIMEOUT
+        )
+        if resp.status_code != 200:
+            log.warning("Отправка сообщения: HTTP %s", resp.status_code)
+            return False
+        try:
+            data = resp.json()
+        except Exception:
+            log.warning("Отправка сообщения: ответ не JSON: %s", resp.text[:200])
+            return False
+        resp_obj = data.get("response")
+        if not resp_obj or resp_obj.get("error") is not None:
+            log.warning("Сообщение не доставлено: %s", (resp_obj or {}).get("error") or data)
+            return False
+        return True
+
+    def send_to_buyer(self, username: str, text: str) -> bool:
+        chat = self.acc.get_chat_by_name(username, True)
+        if chat is None:
+            log.warning("Чат с покупателем %s не найден", username)
+            return False
+        return self._send_message(chat.id, text)
+
+    # --- заказы ---
+
+    def paid_orders(self) -> list[NewOrderEvent]:
+        """Оплаченные, но ещё не выполненные заказы (на случай простоя бота)."""
+        _, orders = self.acc.get_sells(
+            state="paid", include_paid=True, include_closed=False, include_refunded=False
+        )
+        return [
+            NewOrderEvent(str(o.id), o.buyer_username, int(o.amount or 1), float(o.price or 0))
+            for o in orders
+        ]
+
+    def closed_order_ids(self) -> list[str]:
+        _, orders = self.acc.get_sells(
+            state="closed", include_paid=False, include_closed=True, include_refunded=False
+        )
+        return [str(o.id) for o in orders]
+
+    def order_info(self, order_id: str) -> dict:
+        order = self.acc.get_order(str(order_id))
+        review = getattr(order, "review", None)
+        status = getattr(order.status, "name", str(order.status))
+        return {
+            "id": order.id,
+            "buyer": order.buyer_username,
+            "price": order.sum,
+            "status": status,
+            "has_review": review is not None,
+            "review_stars": getattr(review, "stars", None),
+            "review_text": getattr(review, "text", None),
+        }
+
+    # --- события ---
+
+    def events(self):
+        self.acc.runner = None
+        # сообщения в чатах не нужны — слушаем только заказы (меньше запросов и риска ошибок)
+        for event in Runner(self.acc, disable_message_requests=True).listen(
+            requests_delay=config.RUNNER_DELAY
+        ):
+            if event.type is enums.EventTypes.NEW_ORDER:
+                o = event.order
+                yield NewOrderEvent(
+                    order_id=str(o.id),
+                    buyer=o.buyer_username,
+                    amount=int(o.amount or 1),
+                    price=float(o.price or 0),
+                )
+
+
+class DryRunClient:
+    """Тестовый режим: ничего не отправляет на FunPay, только пишет в лог."""
+
+    def __init__(self) -> None:
+        self.connected = False
+        self.username = "dry-run-seller"
+
+    def connect(self) -> None:
+        self.connected = True
+        log.info("[DRY-RUN] Вход на FunPay (эмуляция) выполнен (%s)", self.username)
+
+    def relogin(self) -> None:
+        log.info("[DRY-RUN] Сессия обновлена (эмуляция)")
+
+    def get_game_id(self) -> int:
+        log.info("[DRY-RUN] ID игры для подкатегории %s определён (эмуляция)", config.SUBCATEGORY_ID)
+        return 0
+
+    def raise_lot(self) -> tuple[bool, int]:
+        log.info("[DRY-RUN] Поднимаю лот подкатегории %s (эмуляция)", config.SUBCATEGORY_ID)
+        return True, 0
+
+    def update_lot(self, amount: int, create_from_template: bool = False,
+                   secrets: list[str] | None = None) -> bool:
+        action = "Создаю лот из шаблона" if create_from_template else "Обновляю лот"
+        log.info(
+            "[DRY-RUN] %s: цена=%s, кол-во=%s, секретов=%s, название=%r (эмуляция)",
+            action,
+            config.LOT_PRICE,
+            amount,
+            len(secrets) if secrets is not None else "-",
+            config.LOT_TITLE[:40] + "…",
+        )
+        return True
+
+    def send_to_buyer(self, username: str, text: str) -> bool:
+        log.info("[DRY-RUN] Сообщение покупателю %s:\n%s", username, text)
+        return True
+
+    def get_lot_secrets(self) -> list[str]:
+        return []
+
+    def paid_orders(self) -> list[NewOrderEvent]:
+        return []
+
+    def closed_order_ids(self) -> list[str]:
+        return []
+
+    def order_info(self, order_id: str) -> dict:
+        return {
+            "id": order_id,
+            "buyer": "dry-run-buyer",
+            "price": config.LOT_PRICE,
+            "status": "CLOSED",
+            "has_review": True,
+            "review_stars": 5,
+            "review_text": "Супер!",
+        }
+
+    def events(self):
+        log.info("[DRY-RUN] Слушаю события FunPay (эмуляция, событий не будет)")
+        while True:
+            time.sleep(3600)
+            yield from ()
+
+
+def make_client():
+    if config.DRY_RUN:
+        log.warning("Бот запущен в ТЕСТОВОМ режиме (DRY_RUN): запросы на FunPay не уходят")
+        return DryRunClient()
+    return FunPayClient()

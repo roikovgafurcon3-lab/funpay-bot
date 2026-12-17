@@ -1,0 +1,253 @@
+"""Выдача аккаунтов покупателю и бонус за отзыв.
+
+Два режима (DELIVERY_MODE в .env):
+  funpay_auto — используется встроенная автовыдача FunPay: бот держит список
+                "секретов" лота в актуальном состоянии, а покупателю отправляет
+                только инструкцию. Самый надёжный вариант.
+  chat        — бот сам присылает логин/пароль в чат (автовыдача FunPay выключается).
+"""
+from __future__ import annotations
+
+import logging
+
+import config
+import db
+import notifier
+
+log = logging.getLogger("delivery")
+
+
+def _render(filename: str, ctx: dict) -> str:
+    """Подставляет {login}, {password} и т.д. в текстовый шаблон (без .format — безопасно к скобкам)."""
+    text = (config.BASE_DIR / filename).read_text(encoding="utf-8").strip()
+    for key, value in ctx.items():
+        text = text.replace("{" + key + "}", str(value))
+    text = text.replace("{extra_line}", f"📝 Доп.: {ctx['extra']}\n" if ctx.get("extra") else "")
+    return text
+
+
+def _buyer_text(acc: dict) -> dict:
+    return {
+        "login": acc["login"],
+        "password": acc["password"],
+        "extra": acc.get("extra") or "",
+    }
+
+
+def import_lot_secrets(client) -> int:
+    """Переносит аккаунты, уже лежащие в лоте (встроенная автовыдача), на склад бота."""
+    if config.DELIVERY_MODE != "funpay_auto" or not config.LOT_ID:
+        return 0
+    try:
+        secrets = client.get_lot_secrets()
+    except Exception as exc:
+        log.warning("Не удалось прочитать секреты лота: %s", exc)
+        return 0
+    rows = []
+    for line in secrets:
+        login, sep, password = line.partition(":")
+        if sep and login.strip() and password.strip():
+            rows.append((login.strip(), password.strip(), ""))
+    added = db.add_accounts(rows, kind="main") if rows else 0
+    if added:
+        log.info("Из лота на склад добавлено аккаунтов: %s", added)
+    return added
+
+
+def sync_lot(client) -> None:
+    """Приводит лот в соответствие со складом: количество, секреты, цена, описание."""
+    if not (config.AUTO_UPDATE_LOT and config.LOT_ID):
+        return
+    try:
+        if config.DELIVERY_MODE == "funpay_auto":
+            accounts = db.free_accounts("main", limit=config.LOT_AMOUNT_MAX)
+            secrets = [f"{a['login']}:{a['password']}" for a in accounts]
+            client.update_lot(len(secrets), secrets=secrets)
+            log.info("Лот обновлён: %s аккаунтов в автовыдаче", len(secrets))
+        else:
+            free = min(db.free_count("main"), config.LOT_AMOUNT_MAX)
+            client.update_lot(free, secrets=[])
+            log.info("Лот обновлён: количество %s, автовыдача FunPay выключена", free)
+    except Exception as exc:
+        log.warning("Не удалось обновить лот: %s", exc)
+
+
+def deliver_order(client, order_id: str, buyer: str, amount: int, price: float) -> int:
+    """Обрабатывает оплаченный заказ. Возвращает число выданных аккаунтов."""
+    order_id = str(order_id)
+    amount = max(1, int(amount or 1))
+    already = db.delivered_count(order_id)
+    need = amount - already
+    if need <= 0:
+        log.info("Заказ #%s уже выдан (%s/%s), пропускаю", order_id, already, amount)
+        return 0
+
+    if config.DELIVERY_MODE == "funpay_auto":
+        return _deliver_auto(client, order_id, buyer, amount, need, already, price)
+    return _deliver_chat(client, order_id, buyer, amount, need, already, price)
+
+
+def _deliver_auto(client, order_id, buyer, amount, need, already, price) -> int:
+    """FunPay уже отправил аккаунт сам — отмечаем проданные и шлём инструкцию."""
+    sent = 0
+    try:
+        lot_secrets = set(client.get_lot_secrets())
+    except Exception as exc:
+        log.warning("Не удалось прочитать секреты лота: %s", exc)
+        lot_secrets = None
+
+    # Какие из свободных аккаунтов FunPay уже забрал из лота (их нет в secrets)
+    if lot_secrets is not None:
+        for acc in db.free_accounts("main", limit=100000):
+            if sent >= need:
+                break
+            secret = f"{acc['login']}:{acc['password']}"
+            if secret not in lot_secrets and db.mark_account_sold(acc["id"], order_id):
+                sent += 1
+
+    # Если FunPay ещё не успел убрать секрет из лота — берём по порядку
+    while sent < need:
+        acc = db.take_account(order_id, kind="main")
+        if acc is None:
+            break
+        sent += 1
+
+    if sent:
+        db.record_delivery(order_id, buyer, amount, price, sent)
+        ctx = {
+            "order_id": order_id,
+            "buyer": buyer,
+            "login": "",
+            "password": "",
+            "extra": "",
+        }
+        try:
+            client.send_to_buyer(buyer, _render(config.AUTO_MSG_FILE, ctx))
+        except Exception as exc:
+            log.warning("Не удалось отправить инструкцию покупателю %s: %s", buyer, exc)
+
+    free_left = db.free_count("main")
+    if sent < need:
+        left = need - sent
+        log.error("Заказ #%s: не хватило %s акк. (осталось %s)", order_id, left, free_left)
+        notifier.send(
+            f"⚠️ Заказ #{order_id} ({buyer}): выдано {already + sent}/{amount}. "
+            f"Не хватило {left}! Осталось на складе: {free_left}."
+        )
+        try:
+            client.send_to_buyer(
+                buyer,
+                f"✅ Выдал {already + sent} из {amount} аккаунтов. "
+                f"Остальные {left} пришлю в ближайшее время — пополняю склад.",
+            )
+        except Exception as exc:
+            log.warning("Не удалось предупредить покупателя %s: %s", buyer, exc)
+    else:
+        log.info("Заказ #%s (%s): отмечено %s акк. (автовыдача FunPay)", order_id, buyer, sent)
+        notifier.send(
+            f"✅ Заказ #{order_id} ({buyer}) — {sent} акк. ({price:.2f}₽). "
+            f"Осталось на складе: {free_left}."
+        )
+
+    sync_lot(client)
+    return sent
+
+
+def _deliver_chat(client, order_id, buyer, amount, need, already, price) -> int:
+    """Бот сам отправляет логин/пароль в чат."""
+    sent = 0
+    for _ in range(need):
+        acc = db.take_account(order_id, kind="main")
+        if acc is None:
+            break
+        text = _render(config.DELIVERY_TEXT_FILE, {**_buyer_text(acc), "order_id": order_id, "buyer": buyer})
+        try:
+            ok = client.send_to_buyer(buyer, text)
+        except Exception as exc:
+            log.exception("Ошибка отправки по заказу #%s: %s", order_id, exc)
+            ok = False
+        if not ok:
+            db.return_account(acc["id"])
+            break
+        sent += 1
+
+    if sent:
+        db.record_delivery(order_id, buyer, amount, price, sent)
+
+    free_left = db.free_count("main")
+    if sent < need:
+        left = need - sent
+        log.error("Заказ #%s: выдано %s из %s (осталось %s)", order_id, sent, amount, free_left)
+        notifier.send(
+            f"⚠️ Заказ #{order_id} ({buyer}): выдано {already + sent}/{amount}. "
+            f"Не хватило {left} акк.! Пополните склад (осталось {free_left})."
+        )
+        try:
+            client.send_to_buyer(
+                buyer,
+                f"✅ Выдал {already + sent} из {amount} аккаунтов. "
+                f"Остальные {left} пришлю в ближайшее время — пополняю склад. Спасибо за понимание!",
+            )
+        except Exception as exc:
+            log.warning("Не удалось предупредить покупателя %s: %s", buyer, exc)
+    else:
+        log.info("Заказ #%s (%s): выдано %s акк.", order_id, buyer, sent)
+        notifier.send(
+            f"✅ Заказ #{order_id} ({buyer}) — выдано {sent} акк. "
+            f"({price:.2f}₽). На складе осталось: {free_left}."
+        )
+
+    if config.SYNC_LOT_ON_DELIVERY:
+        sync_lot(client)
+
+    return sent
+
+
+def try_give_bonus(client, order_id: str) -> bool:
+    """Если по заказу есть отзыв и бонус ещё не выдан — выдаёт бонусный аккаунт."""
+    if not config.BONUS_ENABLED:
+        return False
+    order_id = str(order_id)
+    row = db.get_order_row(order_id)
+    if row is None or not row["delivered"] or row["bonus_given"]:
+        return False
+
+    try:
+        info = client.order_info(order_id)
+    except Exception as exc:
+        log.warning("Не удалось получить заказ #%s: %s", order_id, exc)
+        return False
+
+    if not info.get("has_review"):
+        return False
+    stars = info.get("review_stars") or 0
+    if config.BONUS_MIN_STARS and stars < config.BONUS_MIN_STARS:
+        log.info("Заказ #%s: отзыв на %s★, бонус только от %s★", order_id, stars, config.BONUS_MIN_STARS)
+        return False
+
+    acc = db.take_account(order_id, kind="bonus")
+    if acc is None:
+        log.error("Заказ #%s: есть отзыв, но на складе НЕТ бонусных аккаунтов", order_id)
+        notifier.send(
+            f"⚠️ Заказ #{order_id} ({info.get('buyer')}): отзыв есть, но закончились БОНУСНЫЕ аккаунты!"
+        )
+        return False
+
+    text = _render(
+        config.BONUS_TEXT_FILE,
+        {**_buyer_text(acc), "order_id": order_id, "buyer": info.get("buyer") or ""},
+    )
+    try:
+        ok = client.send_to_buyer(info["buyer"], text)
+    except Exception as exc:
+        log.exception("Не удалось отправить бонус по заказу #%s: %s", order_id, exc)
+        ok = False
+
+    if not ok:
+        db.return_account(acc["id"])
+        return False
+
+    db.mark_bonus_given(order_id, acc["id"])
+    log.info("Заказ #%s: бонус выдан (%s★)", order_id, stars)
+    notifier.send(f"🎁 Заказ #{order_id} ({info.get('buyer')}): отзыв {stars}★, бонус выдан.")
+    return True

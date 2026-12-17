@@ -1,0 +1,277 @@
+"""Хранилище: склад аккаунтов, заказы, служебные значения (SQLite)."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+import time
+
+import config
+
+_lock = threading.RLock()
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    login TEXT NOT NULL,
+    password TEXT NOT NULL,
+    extra TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'main',     -- main | bonus
+    status TEXT NOT NULL DEFAULT 'free',   -- free | sold
+    order_id TEXT,
+    added_at INTEGER NOT NULL,
+    sold_at INTEGER,
+    UNIQUE(login, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_accounts_kind_status ON accounts(kind, status);
+
+CREATE TABLE IF NOT EXISTS orders (
+    order_id TEXT PRIMARY KEY,
+    buyer TEXT,
+    amount INTEGER DEFAULT 1,
+    price REAL DEFAULT 0,
+    delivered INTEGER DEFAULT 0,
+    status TEXT DEFAULT '',
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER,
+    bonus_given INTEGER DEFAULT 0,
+    bonus_order_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS kv (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+"""
+
+
+def _connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(str(config.DB_PATH), timeout=30, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def init_db() -> None:
+    with _lock:
+        conn = _connect()
+        try:
+            conn.executescript(SCHEMA)
+        finally:
+            conn.close()
+
+
+# ===== склад =====
+
+def add_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> int:
+    """Добавляет аккаунты (login, password, extra). Возвращает число новых записей."""
+    now = int(time.time())
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.executemany(
+                "INSERT OR IGNORE INTO accounts(login, password, extra, kind, status, added_at) "
+                "VALUES (?, ?, ?, ?, 'free', ?)",
+                [(login, password, extra, kind, now) for login, password, extra in rows],
+            )
+            return cur.rowcount
+        finally:
+            conn.close()
+
+
+def free_count(kind: str = "main") -> int:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c FROM accounts WHERE kind = ? AND status = 'free'", (kind,)
+            ).fetchone()
+            return int(row["c"])
+        finally:
+            conn.close()
+
+
+def free_accounts(kind: str = "main", limit: int = 1000) -> list[dict]:
+    """Свободные аккаунты склада в порядке добавления."""
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM accounts WHERE kind = ? AND status = 'free' ORDER BY id LIMIT ?",
+                (kind, int(limit)),
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def take_account(order_id: str, kind: str = "main") -> dict | None:
+    """Атомарно берёт один свободный аккаунт и помечает проданным."""
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT * FROM accounts WHERE kind = ? AND status = 'free' ORDER BY id LIMIT 1",
+                (kind,),
+            ).fetchone()
+            if row is None:
+                conn.execute("ROLLBACK")
+                return None
+            conn.execute(
+                "UPDATE accounts SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?",
+                (order_id, int(time.time()), row["id"]),
+            )
+            conn.execute("COMMIT")
+            result = dict(row)
+            result["status"] = "sold"
+            result["order_id"] = order_id
+            return result
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def mark_account_sold(account_id: int, order_id: str) -> bool:
+    """Помечает конкретный свободный аккаунт проданным. True, если получилось."""
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute(
+                "UPDATE accounts SET status = 'sold', order_id = ?, sold_at = ? "
+                "WHERE id = ? AND status = 'free'",
+                (str(order_id), int(time.time()), account_id),
+            )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def return_account(account_id: int) -> None:
+    """Возвращает аккаунт на склад (например, если отправка сообщения не удалась)."""
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE accounts SET status = 'free', order_id = NULL, sold_at = NULL WHERE id = ?",
+                (account_id,),
+            )
+        finally:
+            conn.close()
+
+
+def stats() -> dict:
+    with _lock:
+        conn = _connect()
+        try:
+            out = {}
+            for kind in ("main", "bonus"):
+                free = conn.execute(
+                    "SELECT COUNT(*) AS c FROM accounts WHERE kind = ? AND status = 'free'", (kind,)
+                ).fetchone()["c"]
+                sold = conn.execute(
+                    "SELECT COUNT(*) AS c FROM accounts WHERE kind = ? AND status = 'sold'", (kind,)
+                ).fetchone()["c"]
+                out[kind] = {"free": int(free), "sold": int(sold)}
+            out["orders"] = int(conn.execute("SELECT COUNT(*) AS c FROM orders").fetchone()["c"])
+            return out
+        finally:
+            conn.close()
+
+
+# ===== заказы =====
+
+def delivered_count(order_id: str) -> int:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT delivered FROM orders WHERE order_id = ?", (str(order_id),)
+            ).fetchone()
+            return int(row["delivered"]) if row else 0
+        finally:
+            conn.close()
+
+
+def get_order_row(order_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT * FROM orders WHERE order_id = ?", (str(order_id),)
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+
+def record_delivery(order_id: str, buyer: str, amount: int, price: float, delivered_now: int) -> None:
+    now = int(time.time())
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT INTO orders(order_id, buyer, amount, price, delivered, status, delivered_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, 'delivered', ?, ?) "
+                "ON CONFLICT(order_id) DO UPDATE SET "
+                "  buyer = excluded.buyer, "
+                "  amount = excluded.amount, "
+                "  price = excluded.price, "
+                "  delivered = orders.delivered + excluded.delivered, "
+                "  delivered_at = excluded.delivered_at",
+                (str(order_id), buyer, int(amount), float(price), int(delivered_now), now, now),
+            )
+        finally:
+            conn.close()
+
+
+def mark_bonus_given(order_id: str, account_id: int) -> None:
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE orders SET bonus_given = 1, bonus_order_id = ? WHERE order_id = ?",
+                (str(account_id), str(order_id)),
+            )
+        finally:
+            conn.close()
+
+
+def delivered_orders_without_bonus() -> list[str]:
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT order_id FROM orders WHERE delivered > 0 AND bonus_given = 0"
+            ).fetchall()
+            return [r["order_id"] for r in rows]
+        finally:
+            conn.close()
+
+
+# ===== kv =====
+
+def get_kv(key: str, default: str | None = None) -> str | None:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+        finally:
+            conn.close()
+
+
+def set_kv(key: str, value: str) -> None:
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT INTO kv(key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, str(value)),
+            )
+        finally:
+            conn.close()

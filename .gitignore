@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+logs/
+.env
+funpay_bot.db
+funpay_bot.db-journal
+funpay_bot.db-wal
+funpay_bot.db-shm
+accounts_new.txt
+bonus.txt
+*.log
