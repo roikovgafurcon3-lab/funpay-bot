@@ -12,6 +12,7 @@ import db
 import delivery
 import notifier
 import scheduler
+import tg_commands
 from funpay_client import NewOrderEvent, make_client
 
 log = logging.getLogger("main")
@@ -115,6 +116,7 @@ def main() -> None:
         threading.Thread(target=scheduler.raise_loop, args=(client, stop_event), name="raise", daemon=True),
         threading.Thread(target=scheduler.review_loop, args=(client, stop_event), name="review", daemon=True),
         threading.Thread(target=scheduler.relogin_loop, args=(client, stop_event), name="relogin", daemon=True),
+        threading.Thread(target=tg_commands.tg_loop, args=(client, stop_event), name="telegram", daemon=True),
     ]
     for t in threads:
         t.start()
