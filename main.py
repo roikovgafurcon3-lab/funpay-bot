@@ -54,12 +54,17 @@ def handle_new_order(client, ev: NewOrderEvent) -> None:
 
 def startup(client) -> None:
     """Проверки и догоняющая выдача при старте."""
-    # В режиме funpay_auto подхватываем аккаунты, которые уже лежат в лоте
+    # В режиме funpay_auto подхватываем аккаунты, которые уже лежат в лоте,
+    # и сверяем пропущенные заказы (оплаченные / с отзывами)
     if config.DELIVERY_MODE == "funpay_auto" and config.LOT_ID:
         try:
             delivery.import_lot_secrets(client)
         except Exception as exc:
             log.warning("Не удалось импортировать секреты лота: %s", exc)
+        try:
+            delivery.reconcile_orders(client)
+        except Exception as exc:
+            log.warning("Не удалось сверить заказы при старте: %s", exc)
 
     stats = db.stats()
     log.info(
@@ -115,6 +120,7 @@ def main() -> None:
     threads = [
         threading.Thread(target=scheduler.raise_loop, args=(client, stop_event), name="raise", daemon=True),
         threading.Thread(target=scheduler.review_loop, args=(client, stop_event), name="review", daemon=True),
+        threading.Thread(target=scheduler.reconcile_loop, args=(client, stop_event), name="reconcile", daemon=True),
         threading.Thread(target=scheduler.relogin_loop, args=(client, stop_event), name="relogin", daemon=True),
         threading.Thread(target=tg_commands.tg_loop, args=(client, stop_event), name="telegram", daemon=True),
     ]

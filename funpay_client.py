@@ -35,6 +35,8 @@ class NewOrderEvent:
     buyer: str
     amount: int
     price: float
+    status: str = ""
+    date: str = ""
 
 
 class FunPayClient:
@@ -89,7 +91,13 @@ class FunPayClient:
         log.info("Вход на FunPay выполнен (%s)", username)
 
     def relogin(self) -> None:
-        self.acc.get(update_phpsessid=True)
+        # PHPSESSID хранится в нашей общей сессии, а не в response.cookies (из-за этого
+        # прежний вызов acc.get(update_phpsessid=True) падал с KeyError: 'PHPSESSID').
+        self.session.cookies.pop("PHPSESSID", None)
+        self.acc.get(update_phpsessid=False)
+        phpsessid = self.session.cookies.get("PHPSESSID")
+        if phpsessid:
+            self.acc.phpsessid = phpsessid
         self.acc.runner = None
         self.connected = True
         log.info("Сессия FunPay обновлена")
@@ -273,6 +281,25 @@ class FunPayClient:
         )
         return [str(o.id) for o in orders]
 
+    def recent_orders(self) -> list[NewOrderEvent]:
+        """Оплаченные и завершённые продажи (для сверки пропущенных заказов)."""
+        result: dict[str, NewOrderEvent] = {}
+        for kwargs in (
+            dict(state="paid", include_paid=True, include_closed=False, include_refunded=False),
+            dict(state="closed", include_paid=False, include_closed=True, include_refunded=False),
+        ):
+            _, orders = self.acc.get_sells(**kwargs)
+            for o in orders:
+                result[str(o.id)] = NewOrderEvent(
+                    order_id=str(o.id),
+                    buyer=o.buyer_username,
+                    amount=int(o.amount or 1),
+                    price=float(o.price or 0),
+                    status=getattr(o.status, "name", str(o.status)),
+                    date=getattr(o, "date", "") or "",
+                )
+        return list(result.values())
+
     def order_info(self, order_id: str) -> dict:
         order = self.acc.get_order(str(order_id))
         review = getattr(order, "review", None)
@@ -386,6 +413,9 @@ class DryRunClient:
         return []
 
     def closed_order_ids(self) -> list[str]:
+        return []
+
+    def recent_orders(self) -> list[NewOrderEvent]:
         return []
 
     def order_info(self, order_id: str) -> dict:

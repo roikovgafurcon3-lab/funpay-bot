@@ -75,6 +75,18 @@ def review_loop(client, stop_event: threading.Event) -> None:
         stop_event.wait(config.REVIEW_POLL_INTERVAL)
 
 
+def reconcile_loop(client, stop_event: threading.Event) -> None:
+    """Периодически сверяет заказы FunPay со складом — на случай пропущенных событий."""
+    if config.DELIVERY_MODE != "funpay_auto" or not config.LOT_ID:
+        return
+    interval = max(30, config.RECONCILE_INTERVAL)
+    while not stop_event.wait(interval):
+        try:
+            delivery.reconcile_orders(client)
+        except Exception as exc:
+            log.warning("Ошибка сверки заказов: %s", exc)
+
+
 def relogin_loop(client, stop_event: threading.Event) -> None:
     """Периодически обновляет сессию FunPay, чтобы golden_key/сессия не протухли."""
     if config.RELOGIN_INTERVAL_MIN <= 0:

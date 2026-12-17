@@ -89,6 +89,19 @@ def free_count(kind: str = "main") -> int:
             conn.close()
 
 
+def oldest_main_added_at() -> int:
+    """Время добавления самого старого основного аккаунта (0, если склад пуст)."""
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT MIN(added_at) AS t FROM accounts WHERE kind = 'main'"
+            ).fetchone()
+            return int(row["t"]) if row and row["t"] else 0
+        finally:
+            conn.close()
+
+
 def free_accounts(kind: str = "main", limit: int = 1000) -> list[dict]:
     """Свободные аккаунты склада в порядке добавления."""
     with _lock:

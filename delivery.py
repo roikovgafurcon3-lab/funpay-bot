@@ -9,12 +9,29 @@
 from __future__ import annotations
 
 import logging
+import threading
+from datetime import datetime, timedelta, timezone
 
 import config
 import db
 import notifier
 
 log = logging.getLogger("delivery")
+_delivery_lock = threading.RLock()
+
+
+def _order_epoch(ev) -> float | None:
+    """Дата заказа FunPay (МСК) -> unix-время. None, если дата не распознана."""
+    raw = (getattr(ev, "date", "") or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S").replace(
+            tzinfo=timezone(timedelta(hours=3))
+        )
+        return dt.timestamp()
+    except ValueError:
+        return None
 
 
 def _render(filename: str, ctx: dict) -> str:
@@ -76,15 +93,129 @@ def deliver_order(client, order_id: str, buyer: str, amount: int, price: float) 
     """Обрабатывает оплаченный заказ. Возвращает число выданных аккаунтов."""
     order_id = str(order_id)
     amount = max(1, int(amount or 1))
-    already = db.delivered_count(order_id)
-    need = amount - already
-    if need <= 0:
-        log.info("Заказ #%s уже выдан (%s/%s), пропускаю", order_id, already, amount)
-        return 0
+    with _delivery_lock:
+        already = db.delivered_count(order_id)
+        need = amount - already
+        if need <= 0:
+            log.info("Заказ #%s уже выдан (%s/%s), пропускаю", order_id, already, amount)
+            return 0
 
-    if config.DELIVERY_MODE == "funpay_auto":
-        return _deliver_auto(client, order_id, buyer, amount, need, already, price)
-    return _deliver_chat(client, order_id, buyer, amount, need, already, price)
+        if config.DELIVERY_MODE == "funpay_auto":
+            return _deliver_auto(client, order_id, buyer, amount, need, already, price)
+        return _deliver_chat(client, order_id, buyer, amount, need, already, price)
+
+
+def reconcile_orders(client) -> int:
+    """Сверка заказов FunPay со складом (режим funpay_auto).
+
+    Подхватывает оплаченные заказы, которые бот пропустил (пока не работал,
+    потерял событие, переподключился), отмечает проданные аккаунты и шлёт
+    инструкцию покупателю. Старые заказы до этой базы просто учитываются,
+    без списания аккаунтов со склада.
+    """
+    if config.DELIVERY_MODE != "funpay_auto" or not config.LOT_ID:
+        return 0
+    with _delivery_lock:
+        try:
+            orders = client.recent_orders()
+            lot_secrets = set(client.get_lot_secrets())
+        except Exception as exc:
+            log.warning("Сверка заказов: не удалось получить данные FunPay: %s", exc)
+            return 0
+
+        oldest_added = db.oldest_main_added_at()
+        missing = {
+            a["id"]: a
+            for a in db.free_accounts("main", limit=100000)
+            if f"{a['login']}:{a['password']}" not in lot_secrets
+        }
+
+        pending = [ev for ev in orders if db.delivered_count(ev.order_id) < ev.amount]
+        if not pending:
+            return 0
+        pending.sort(key=lambda e: (getattr(e, "date", "") or ""), reverse=True)
+
+        recovered = []
+        changed = False
+        for ev in pending:
+            already = db.delivered_count(ev.order_id)
+            need = ev.amount - already
+            if need <= 0:
+                continue
+            epoch = _order_epoch(ev)
+            is_recent = epoch is None or oldest_added <= 0 or epoch >= oldest_added
+            status = (getattr(ev, "status", "") or "").upper()
+
+            if not is_recent and status == "CLOSED":
+                # Старый закрытый заказ: учитываем только если оставлен отзыв
+                try:
+                    info = client.order_info(ev.order_id)
+                except Exception as exc:
+                    log.warning("Сверка: не удалось прочитать заказ #%s: %s", ev.order_id, exc)
+                    continue
+                if not info.get("has_review"):
+                    continue
+
+            matched = 0
+            for acc_id in list(missing.keys()):
+                if matched >= need:
+                    break
+                if db.mark_account_sold(acc_id, ev.order_id):
+                    missing.pop(acc_id, None)
+                    matched += 1
+
+            taken = 0
+            if is_recent and matched < need:
+                for _ in range(need - matched):
+                    acc = db.take_account(ev.order_id, kind="main")
+                    if acc is None:
+                        break
+                    taken += 1
+
+            stock_marked = matched + taken
+            # Старые заказы (до текущей базы) просто учитываем, склад не трогаем
+            record_now = stock_marked if (is_recent or stock_marked) else need
+            if record_now <= 0:
+                continue
+
+            db.record_delivery(ev.order_id, ev.buyer, ev.amount, ev.price, record_now)
+            if stock_marked:
+                changed = True
+            recovered.append((ev, record_now, stock_marked))
+
+            # Инструкцию отправляем по оплаченным заказам, которые бот ещё не обрабатывал
+            if status == "PAID" and already == 0:
+                ctx = {
+                    "order_id": ev.order_id,
+                    "buyer": ev.buyer,
+                    "login": "",
+                    "password": "",
+                    "extra": "",
+                }
+                try:
+                    client.send_to_buyer(ev.buyer, _render(config.AUTO_MSG_FILE, ctx))
+                except Exception as exc:
+                    log.warning("Сверка: не удалось отправить инструкцию %s: %s", ev.buyer, exc)
+
+        if recovered:
+            log.info(
+                "Сверка заказов: учтено %s (последние: %s)",
+                len(recovered),
+                ", ".join(
+                    f"#{ev.order_id} {ev.buyer} {record_now}шт {ev.price:.2f}₽ {ev.status}"
+                    for ev, record_now, _ in recovered[:5]
+                ),
+            )
+            lines = [f"🔄 Сверка заказов: учтено {len(recovered)}"]
+            for ev, record_now, _ in recovered[:5]:
+                lines.append(
+                    f"• #{ev.order_id} {ev.buyer} — {record_now} шт. "
+                    f"({ev.price:.2f}₽, {ev.status})"
+                )
+            notifier.send("\n".join(lines))
+        if changed:
+            sync_lot(client)
+        return len(recovered)
 
 
 def _deliver_auto(client, order_id, buyer, amount, need, already, price) -> int:
