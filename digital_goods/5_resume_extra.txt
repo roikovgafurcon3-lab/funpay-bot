@@ -1,0 +1,686 @@
+📄 РЕЗЮМЕ + ПОРТФОЛИО + ДОП. КОНФИГИ
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ЧАСТЬ 1: ШАБЛОНЫ РЕЗЮМЕ (3 ВАРИАНТА)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+══════════════════════════════════════════
+ВАРИАНТ А: PYTHON-РАЗРАБОТЧИК / АВТОМАТИЗАЦИЯ
+══════════════════════════════════════════
+[ИМЯ ФАМИЛИЯ]
+Python-разработчик | Автоматизация | Парсинг | Telegram-боты | ИИ-интеграция
+📍 Город / Remote | 📱 +7 XXX XXX-XX-XX | ✉️ email@example.com | 💬 @telegram | 🐙 github.com/username
+
+ОБО МНЕ
+Backend-разработчик с 3+ годами опыта. Специализируюсь на автоматизации рутинных бизнес-процессов, парсинге данных, разработке высоконагруженных Telegram-ботов и интеграции LLM (OpenAI, Anthropic, локальные модели). Пишу чистый, типизированный, тестируемый код. Умею разворачивать инфраструктуру: Docker, Linux, CI/CD, мониторинг. Опыт работы с финтех, арбитражем трафика, игровыми сервисами.
+
+ТЕХНОЛОГИИ
+Python: asyncio, aiohttp, aiogram 3.x, python-telegram-bot, FastAPI, SQLAlchemy 2.0, Pydantic, Pandas, NumPy
+Парсинг: Playwright, Selenium, undetected-chromedriver, BeautifulSoup, lxml, cloudscraper, httpx
+Базы: PostgreSQL, SQLite, Redis, ClickHouse, MongoDB (основы), SQLAlchemy, Alembic, Tortoise ORM
+Инфраструктура: Docker, Docker Compose, Linux (Ubuntu/Debian/Alpine), Nginx, systemd, GitHub Actions, GitLab CI, Ansible (база)
+ИИ/ML: OpenAI API, Anthropic API, LangChain, LlamaIndex, sentence-transformers, RAG, промпт-инжиниринг, fine-tuning (LoRA)
+Тестирование: pytest, pytest-asyncio, httpx.AsyncClient, factory-boy, coverage, mypy, ruff
+Другое: Git, VS Code, Postman, Swagger/OpenAPI, Figma (база), Canva, CapCut, OBS, Blender (база)
+
+ПРОЕКТЫ
+🤖 ТЕЛЕГРАМ-БОТ ДЛЯ АРБИТРАЖНИКА (2024) — Pet / Commercial
+Стек: aiogram 3, PostgreSQL, Redis, Docker, FastAPI (админка), OpenAI API
+• Автопостинг в 5 соцсетей (Telegram, VK, Twitter, Reddit, Threads) с ротацией аккаунтов
+• Парсинг лидов из 50+ чатов/каналов (Telethon), дедупликация, скоринг
+• Интеграция с CPA-сетями (Admitad, ePN API) — автоматический сбор статистики
+• FSM-админка: рассылки, управление офферами, прокси, аккаунтами, просмотр логов
+• Результат: 15k+ постов/мес, 500+ лидов/мес, ROI 300%+, ноль ручной работы
+
+🕷️ РАСПРЕДЕЛЁННЫЙ ПАРСЕР МАРКЕТПЛЕЙСОВ (2023) — Freelance
+Стек: Playwright, asyncio, ClickHouse, Docker Swarm, Prometheus/Grafana
+• Парсинг 10+ маркетплейсов (Ozon, WB, Яндекс.Маркет, AliExpress) — цены, отзывы, рейтинги
+• Обход защиты: ротация прокси (мобильные/резиденческие), фингерпринты, поведение пользователя
+• Архитектура: мастер-воркер, очередные задачи (Redis Streams), ретраи, dead letter queue
+• Данные в ClickHouse — OLAP-запросы за миллисекунды, дашборды в Grafana
+• Результат: 5М+ товаров в сутки, 99.9% аптайм, стоимость 1М запросов < $2
+
+🤖 ИИ-АССИСТЕНТ ДЛЯ КОНТЕНТ-МЕНЕДЖЕРОВ (2024) — Pet
+Стек: FastAPI, LangChain, ChromaDB, OpenAI/Anthropic API, React (фронт), Docker
+• RAG над базой знаний компании (PDF, Notion, Google Docs) — ответы на вопросы сотрудников
+• Генерация контент-планов, постов, скриптов для Reels/Shorts по тонкст-бренду
+• Автоматическая переработка длинных видео в короткие (Whisper + GPT-4o + таймкоды)
+• Результат: -80% времени на контент, 3x больше публикаций, единый tone of voice
+
+ОПЫТ РАБОТЫ
+2022–наст. — Senior Python Developer / Team Lead (Remote, финтех/арбитраж)
+• Архитектура микросервисов, код-ревью, менторинг 3 джунов, CI/CD, SLA 99.9%
+• Внедрил автотесты (покрытие 85%), сократил баги в проде в 4 раза
+• Оптимизировал БД-запросы: -60% латентность, -40% стоимость инстансов
+
+2020–2022 — Python Developer (Аутсорс/Фриланс)
+• Боты, парсеры, API-интеграции, админки, миграции с PHP/Node на Python
+• Работа с зарубежными клиентами (Upwork, Toptal), английский B2
+
+ОБРАЗОВАНИЕ
+• ВУЗ: Факультет ИТ / Прикладная математика (бакалавр/магистр), 2020
+• Курсы: Яндекс.Практикум / OTUS / Stepik (Python, ML, DevOps, Архитектура) — 2021-2024
+• Сертификаты: AWS Cloud Practitioner, Docker Certified Associate (планирую)
+
+ДОПОЛНИТЕЛЬНО
+• Английский: B2 (техническая документация, коллы, чтение спеков)
+• Открытый исходный код: 15+ репозиториев на GitHub (боты, парсеры, утилиты)
+• Хобби: CTF (pwn/reverse), домашняя лаборатория (Proxmox, Kubernetes, мониторинг), блог на Habr/VC
+
+══════════════════════════════════════════
+ВАРИАНТ Б: АРБИТРАЖНИК ТРАФИКА / CPA / MEDIA BUYING
+══════════════════════════════════════════
+[ИМЯ ФАМИЛИЯ]
+Media Buyer | CPA-арбитраж | Telegram/YouTube/TikTok трафик | Автоматизация
+📍 Remote | 📱 +7 XXX XXX-XX-XX | ✉️ email@example.com | 💬 @telegram
+
+ОБО МНЕ
+Арбитражник с 2021 года. Запускаю офферы в нишах: игровые (Roblox, Minecraft, Genshin, PUBG), финтех (банки, крипта, П2П), софт (VPN, антидетекты, прокси), нетворки. Умею строить воронки от 0: креативы → лендинги → трекинг → оптимизация → масштаб. Автоматизирую рутину Python-скриптами. Работаю с собственными деньгами и инвесторами.
+
+НАВЫКИ
+Источники трафика: YouTube Shorts, TikTok, Reels, Telegram (чаты/каналы/взаимопиар), Яндекс.Дзен, Пинтерест, UAC/Google Ads (база)
+Трекинг: Keitaro, Binom, RedTrack, самописные трекеры на Python/ClickHouse
+Креативы: CapCut, DaVinci Resolve, Canva, Photoshop (база), ИИ-генерация (Midjourney, SD, Runway, Sora)
+Инструменты: Антидетекты (Dolphin, GoLogin, AdsPower), прокси (мобильные/резиденческие/серверные), SMS-активация, почты
+Автоматизация: Python (парсинг, постинг, чекеры, отчёты, фарм аккаунтов), n8n/Make (no-code автоматизация)
+Аналитика: Excel/Google Sheets (сводные, формулы), Python (Pandas, Matplotlib/Plotly), SQL, метрики: ROI, EPC, CR, CTR, CPL, LTV
+
+КЕЙСЫ (ЦИФРЫ)
+🎮 ИГРЫ (Roblox / Minecraft / Genshin) — 2023-2024
+• Офферы: регистрация в игре / покупка валюты / подписка
+• Источник: YouTube Shorts + Telegram-чаты (парсинг + комментирование)
+• Бюджет: 50к₽ → Выручка: 350к₽ /мес (ROI 600%)
+• Автопостинг: 200+ роликов/день через 50 аккаунтов (Python + Selenium + мобильные прокси)
+• Лендинги: преленд на Tilda/WordPress → оффер (преленд конвертит 3x лучше прямой ссылки)
+
+💳 ФИНТЕХ (Крипта / П2П / Банки) — 2024
+• Офферы: регистрация на бирже / первая сделка / выдача карты
+• Источник: Telegram-каналы (постинг + взаимопиар) + Яндекс.Дзен (статьи)
+• Бюджет: 100к₽ → Выручка: 500к₽ /мес (ROI 400%)
+• Софт: свой трекер на ClickHouse, авто-отчёты в Telegram, алерты при падении CR
+
+🛠️ СОФТ (VPN / Антидетекты / Прокси) — 2023-2024
+• Партнёрки: рефералки сервисов (рекуррентные выплаты 20-30% пожизненно)
+• Источник: контент-маркетинг (обзоры, гайды, сравнения) + SEO-лендинги
+• Результат: пассивный доход 50-100к₽/мес, растущий за счёт LTV рефералов
+
+ОСНОВНЫЕ ДОСТИЖЕНИЯ
+• Вывел 5+ офферов в плюс с 0 до 100к₽/мес за 2-4 недели
+• Построил команду: 2 VA (постинг/парсинг), 1 дизайнер (креативы), 1 дев (автоматизация)
+• Создал базу 200+ рабочих связок (оффер + источник + креатив + лендинг)
+• Автоматизировал 90% рутины: сбор статистики, чек прокси/акков, постинг, отчёты
+
+ОБРАЗОВАНИЕ / КУРСЫ
+• Курсы арбитража: Affiliate Marketing Pro / CPA Academy / частные менторы (2021-2022)
+• Самообразование: кейсы на форумах (MMA, Zismo, Affiliate.ru), YouTube-каналы топов, свои тесты
+
+══════════════════════════════════════════
+ВАРИАНТ В: УНИВЕРСАЛЬНЫЙ (ДЛЯ KWORK / FL.RU / HABR FREELANCE)
+══════════════════════════════════════════
+[ИМЯ ФАМИЛИЯ]
+Python-разработчик | Автоматизация | Парсинг | Боты | ИИ-интеграция
+⭐ 5.0 / 5.0 (Kwork) | 🏆 Топ-10% (FL.ru) | 💎 Pro (Habr Freelance)
+
+ЧТО ДЕЛАЮ (КВОРКИ / УСЛУГИ)
+1. 🤖 Telegram-боты под ключ — от 3000₽
+   FSM, админка, платежи (ЮKassa, CryptoBot, Telegram Stars), рассылки, парсинг чатов, интеграция с CRM/Google Sheets/Notion, ИИ-ассистенты (GPT/Claude), мультиязычность, веб-аппы.
+   Примеры: магазин цифровых товаров, сервис арбитражника, бот для фарма аккаунтов, саппорт-бот, игра/квест.
+
+2. 🕷️ Парсинг и сбор данных — от 2000₽
+   Любые сайты: маркетплейсы (Ozon, WB, Яндекс.Маркет), соцсети (Telegram, VK, TikTok, YouTube), карты (2GIS, Яндекс), доски объявлений (Авито, Цан), финансы (банки, крипта).
+   Обход защиты: Cloudflare, DataDome, Akamai, капчи (2Captcha, CapMonster), динамический контент (Playwright/Selenium).
+   Выгрузка: CSV, Excel, JSON, SQL, Google Sheets, API, веб-хуки. Мониторинг изменений.
+
+3. ⚙️ Автоматизация рутины — от 1500₽
+   Автопостинг в соцсети, автоответы, чекеры прокси/аккаунтов/балансов, сбор статистики из CPA-сетей/партнёрок, синхронизация данных между сервисами (Make/n8n/Zapier + кастомный код).
+   Примеры: ежедневный отчёт в Telegram 9:00, автозакуп прокси при падении пула, перебалансировка бюджетов по ROI.
+
+4. 🤖 ИИ-интеграция (RAG, Agents, Prompts) — от 5000₽
+   RAG над твоими документами (PDF, Notion, Google Docs, сайт), ИИ-агенты с инструментами (поиск, код, БД, API), автогенерация контента (посты, статьи, скрипты, код), классификация/разметка данных, чат-боты с памятью.
+
+5. 🐳 DevOps / Инфраструктура — от 3000₽
+   Docker, Docker Compose, Linux-сервер (Ubuntu/Debian), Nginx, systemd, CI/CD (GitHub Actions), мониторинг (Prometheus+Grafana, Uptime Kuma), логи (Loki/ELK), бэкапы, SSL (Let's Encrypt), VPS настройка с нуля.
+
+ПОРТФОЛИО (ЛУЧШИЕ РАБОТЫ)
+🔗 Ссылки на демо / GitHub / скриншоты в профиле на бирже
+
+• Бот-магазин цифровых товаров (FunPay/Playerok автовыдача) — aiogram 3, SQLite, автовыдача, админка, статистика
+• Распределённый парсер 10 маркетплейсов — Playwright, ClickHouse, Docker Swarm, 5М товаров/день
+• ИИ-ассистент контент-менеджера — LangChain, ChromaDB, OpenAI API, генерация постов/Reels/статей
+• Трекер арбитражника — FastAPI, React, ClickHouse, Keitaro API, авто-отчёты, алерты
+• Автопостинг в 5 соцсетей — Python, Selenium/Playwright, мобильные прокси, ротация аккаунтов
+• Чекер прокси/аккаунтов — aiohttp, многопоточность, экспорт, Telegram-уведомления
+• RAG-бот для компании — загрузка PDF/Notion, ответы сотрудников, поиск по документам
+
+ОТЗЫВЫ КЛИЕНТОВ
+«Сделал за 2 дня то, над чем я мучился неделю. Код чистый, есть доки, внёс правки за 10 минут.» — Заказчик на Kwork
+«Парсер работает стабильно уже полгода. Обновлял селекторы сам когда сайт менялся — проактивно.» — Заказчик на FL.ru
+«ИИ-бот сэкономит команде 20 часов в неделю. Интеграция с Notion идеальная.» — Заказчик на Habr Freelance
+
+ПРИНЦИПЫ РАБОТЫ
+✅ Чёткий ТЗ → дедлайн → результат (без «пока сделаю, потом подумаю»)
+✅ Код: типизация (mypy), линтинг (ruff), тесты (pytest), докстринги
+✅ Коммуникация: ежедневные апдейты, вопросы в процессе, демо на этапах
+✅ Поддержка после сдачи: 2 недели бесплатно (баги, мелкие правки)
+✅ Конфиденциальность: NDA, не сливаю код/данные, удаляю доступы после проекта
+
+КОНТАКТЫ
+💬 Telegram: @username (ответлю за 15 мин в рабочее время)
+✉️ Email: email@example.com
+🐙 GitHub: github.com/username (pet-проекты, открытые утилиты)
+💼 Kwork: kwork.ru/user/username | FL.ru: fl.ru/users/username | Habr: habr.com/freelancers/username
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ЧАСТЬ 2: КОНФИГИ / ПРЕСЕТЫ / НАСТРОЙКИ
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+══════════════════════════════════════════
+CS2 / CS:GO — AUTOEXEC.CFG (ПРО-ПРЕСЕТ)
+══════════════════════════════════════════
+// Положи в: .../steamapps/common/Counter-Strike Global Offensive/game/csgo/cfg/autoexec.cfg
+// В параметрах запуска: +exec autoexec
+
+// МЫШЬ
+sensitivity "1.8"          // eDPI ~ 720 при 400 DPI
+zoom_sensitivity_ratio_mouse "1.0"
+m_rawinput "1"
+m_customaccel "0"
+m_mouseaccel1 "0"
+m_mouseaccel2 "0"
+m_pitch "0.022"
+m_yaw "0.022"
+
+// ПРИЦЕЛ (классический про)
+cl_crosshairsize "2.5"
+cl_crosshairgap "-3"
+cl_crosshairthickness "0.5"
+cl_crosshaircolor "5"      // 0=красный, 1=зелёный, 2=жёлтый, 3=синий, 4=циан, 5=кастом
+cl_crosshaircolor_r "255"
+cl_crosshaircolor_g "255"
+cl_crosshaircolor_b "255"
+cl_crosshairalpha "255"
+cl_crosshairdot "0"
+cl_crosshairstyle "4"
+cl_crosshair_drawoutline "0"
+cl_crosshair_outlinethickness "1"
+cl_crosshair_sniper_width "1"
+
+// РАДАР
+cl_radar_always_centered "0"
+cl_radar_scale "0.4"
+cl_radar_icon_scale_min "0.6"
+cl_radar_rotate "1"
+cl_hud_radar_scale "1.15"
+
+// ЗВУК
+volume "0.8"
+snd_mixahead "0.05"
+snd_headphone_pan_exponent "2"
+snd_front_headphone_position "45.0"
+snd_rear_headphone_position "135.0"
+voice_enable "1"
+voice_scale "0.6"
+voice_modenable "1"
+
+// ПОКУПКИ (бинд на клавиши F1-F12 или KP_*)
+bind "f1" "buy ak47; buy m4a1"          // основная винтовка
+bind "f2" "buy awp"                      // АВП
+bind "f3" "buy deagle"                   // Дегль
+bind "f4" "buy vesthelm; buy vest"       // Броня
+bind "f5" "buy defuser"                  // Дефуз
+bind "f6" "buy hegrenade; buy flashbang; buy smokegrenade; buy molotov; buy incgrenade" // гранаты
+bind "f7" "buy taser"                    // Зевс (для фана)
+
+// СЕТЬ (для 128 тик / matchmaking)
+rate "786432"
+cl_cmdrate "128"
+cl_updaterate "128"
+cl_interp "0"
+cl_interp_ratio "1"
+cl_lagcompensation "1"
+cl_predict "1"
+cl_predictweapons "1"
+cl_smooth "0"
+cl_smoothtime "0.1"
+
+// FPS / ВИДЕО
+fps_max "0"
+mat_queue_mode "2"        // многопоточный рендер
+r_drawtracers_firstperson "0"
+r_dynamic "0"
+cl_forcepreload "1"
+cl_disablehtmlmotd "1"
+cl_disablefreezecam "1"
+cl_showfps "1"            // 1=FPS, 2=плавность, 3=пропуски, 4=пропуски сервера
+net_graph "1"
+net_graphproportionalfont "0.5"
+net_graphheight "64"
+
+// РАЗНОЕ
+hud_scaling "0.85"
+cl_hud_color "1"          // 0=стандарт, 1=красный (HP), 2=зелёный, 3=жёлтый, 4=синий, 5=фиолетовый, 6=оранжевый, 7=белый, 8=голубой, 9=розовый, 10=золотой
+cl_showloadout "1"
+cl_show_clan_in_death_notice "0"
+gameinstructor_enable "0"
+cl_autohelp "0"
+cl_show_plugin_messages "0"
+spec_replay_autostart "0"
+
+// БИНДЫ ДЛЯ УДОБСТВА
+bind "toggleconsole" "`"   // консоль на `Ё
+bind "pause" "toggle voice_enable"  // pausa = вкл/выкл голос
+bind "ins" "+showscores"   // Insert = таблица счёта
+bind "k" "+voicerecord"    // K = голос (push-to-talk)
+bind "l" "say_team ."      // L = точка в тим-чат (для инфы)
+bind ";" "say ."           // ; = точка в общий чат
+
+echo "autoexec.cfg loaded!"
+
+══════════════════════════════════════════
+OBS STUDIO — СЦЕНЫ И НАСТРОЙКИ (ЭКСПОРТ JSON)
+══════════════════════════════════════════
+// Файл: obs_scenes.json → Импорт в OBS: Профиль → Импорт
+{
+  "version": "1.0",
+  "scenes": [
+    {"name": "🎮 Gameplay", "sources": [
+      {"type": "game_capture", "name": "Game Capture", "settings": {"mode": "any_fullscreen", "capture_cursor": false, "allow_transparency": true}},
+      {"type": "audio_input_capture", "name": "Mic", "settings": {"device_id": "default"}},
+      {"type": "audio_output_capture", "name": "Desktop Audio", "settings": {"device_id": "default"}}
+    ]},
+    {"name": "💻 Desktop / Code", "sources": [
+      {"type": "window_capture", "name": "VS Code / Browser", "settings": {"window": "auto", "capture_cursor": true}},
+      {"type": "audio_input_capture", "name": "Mic"},
+      {"type": "audio_output_capture", "name": "Desktop Audio"}
+    ]},
+    {"name": "🎥 Just Chatting", "sources": [
+      {"type": "dshow_input", "name": "Webcam", "settings": {"device_id": "webcam", "resolution": "1920x1080", "fps": "30"}},
+      {"type": "audio_input_capture", "name": "Mic"},
+      {"type": "image", "name": "Overlay", "settings": {"file": "overlay.png"}}
+    ]},
+    {"name": "🔴 Starting Soon", "sources": [
+      {"type": "image", "name": "Starting Soon", "settings": {"file": "starting_soon.png"}},
+      {"type": "audio_output_capture", "name": "Music", "settings": {"device_id": "default"}}
+    ]},
+    {"name": "✅ Be Right Back", "sources": [
+      {"type": "image", "name": "BRB", "settings": {"file": "brb.png"}},
+      {"type": "audio_output_capture", "name": "Music"}
+    ]}
+  ],
+  "output": {
+    "mode": "advanced",
+    "streaming": {
+      "encoder": "NVENC_H264",
+      "bitrate": 6000,
+      "keyint": 2,
+      "preset": "quality",
+      "profile": "high",
+      "lookahead": true,
+      "psycho": true,
+      "cbr": true
+    },
+    "recording": {
+      "encoder": "NVENC_H264",
+      "bitrate": 20000,
+      "preset": "quality",
+      "format": "mp4",
+      "track": "1"
+    },
+    "audio": {
+      "track1": {"bitrate": 160, "name": "Desktop Audio"},
+      "track2": {"bitrate": 128, "name": "Mic"}
+    }
+  },
+  "video": {
+    "base_resolution": "1920x1080",
+    "output_resolution": "1920x1080",
+    "fps": 60,
+    "scale_type": "bicubic"
+  },
+  "audio": {
+    "sample_rate": 48000,
+    "channels": "stereo",
+    "devices": {
+      "desktop": "default",
+      "mic": "default"
+    },
+    "filters": {
+      "Mic": ["NoiseSuppress", "NoiseGate", "Compressor", "Gain"],
+      "Desktop Audio": ["Compressor", "Gain"]
+    }
+  },
+  "hotkeys": {
+    "StartStream": "F9",
+    "StopStream": "F10",
+    "StartRecording": "F11",
+    "StopRecording": "F12",
+    "PauseRecording": "F8",
+    "MuteMic": "Ctrl+M",
+    "MuteDesktop": "Ctrl+Shift+M",
+    "SwitchScene.Gameplay": "Ctrl+1",
+    "SwitchScene.Desktop": "Ctrl+2",
+    "SwitchScene.Chat": "Ctrl+3",
+    "SwitchScene.Starting": "Ctrl+4",
+    "SwitchScene.BRB": "Ctrl+5"
+  }
+}
+
+══════════════════════════════════════════
+NVIDIA CONTROL PANEL / AMD RADEON — ПРЕСЕТЫ (ТЕКСТОВЫЕ)
+══════════════════════════════════════════
+NVIDIA (через панель управления → Управление 3D параметрами → Программные настройки → Добавить игру/приложение):
+• Режим управления питанием: Предпочитать максимальную производительность
+• Вертикальная синхронизация: Выкл (или Fast Sync для мониторов 144Гц+)
+• Низкая задержка: Вкл (Ultra для Reflex-игр)
+• Тройная буферизация: Выкл
+• Фильтрация текстур — Качество: Высокая производительность
+• Сглаживание — Режим: Вкл (или Выкл, если игра自己控制)
+• Сглаживание — Прозрачность: 2x или 4x
+• CUDA — ГПУ: Все
+• Фоновый режим максимальной производительности: Вкл
+• Shader Cache: Вкл
+• G-Sync / FreeSync: Вкл (если монитор поддерживает)
+
+AMD (Radeon Software → Графика → Дополнительно):
+• Radeon Anti-Lag: Вкл
+• Radeon Boost: Вкл (Dynamic Resolution)
+• Radeon Chill: Выкл (для соревновательных игр)
+• FreeSync: Вкл
+• Image Sharpening: Вкл (70-80%)
+• Texture Filtering Quality: Performance
+• Surface Format Optimization: Вкл
+• Wait for Vertical Refresh: Off, unless application specifies
+• OpenGL Triple Buffering: Off
+• Shader Cache: On
+
+══════════════════════════════════════════
+WINDOWS 10/11 — DEBLOAT / ОПТИМИЗАЦИЯ (POWERSHELL СКРИПТ)
+══════════════════════════════════════════
+# Запуск от Администратора: Set-ExecutionPolicy Bypass -Scope Process -Force; .\windows_optimize.ps1
+
+# 1. Удаление предустановленного мусора (бLOAT)
+$AppsToRemove = @(
+  "Microsoft.549981C3F5F10",      # Cortana
+  "Microsoft.BingWeather",        # Погода
+  "Microsoft.GetHelp",            # Помощь
+  "Microsoft.Getstarted",         # Советы
+  "Microsoft.Microsoft3DViewer",  # 3D Viewer
+  "Microsoft.MicrosoftOfficeHub", # Office Hub
+  "Microsoft.MicrosoftSolitaireCollection", # Solitaire
+  "Microsoft.MicrosoftStickyNotes", # Заметки
+  "Microsoft.MSPaint",            # Paint 3D
+  "Microsoft.Office.OneNote",     # OneNote
+  "Microsoft.OneConnect",         # Платные сети
+  "Microsoft.People",             # Люди
+  "Microsoft.Print3D",            # 3D Print
+  "Microsoft.SkypeApp",           # Skype
+  "Microsoft.StorePurchaseApp",   # Покупки в магазине
+  "Microsoft.Wallet",             # Кошелёк
+  "Microsoft.WindowsAlarms",      # Будильники
+  "Microsoft.WindowsCamera",      # Камера
+  "Microsoft.WindowsFeedbackHub", # Центр отзывов
+  "Microsoft.WindowsMaps",        # Карты
+  "Microsoft.WindowsSoundRecorder", # Диктофон
+  "Microsoft.Xbox.TCUI",          # Xbox
+  "Microsoft.XboxApp",            # Xbox
+  "Microsoft.XboxGameOverlay",    # Game Bar
+  "Microsoft.XboxGamingOverlay",  # Gaming Overlay
+  "Microsoft.XboxIdentityProvider", # Xbox Identity
+  "Microsoft.XboxSpeechToTextOverlay", # Speech
+  "Microsoft.YourPhone",          # Ваш телефон
+  "Microsoft.ZuneMusic",          # Groove Music
+  "Microsoft.ZuneVideo",          # Фильмы и ТВ
+)
+foreach ($App in $AppsToRemove) {
+  Get-AppxPackage -Name $App -AllUsers | Remove-AppxPackage -ErrorAction SilentlyContinue
+  Get-AppxProvisionedPackage -Online | Where-Object {$_.PackageName -like "$App*"} | Remove-AppxProvisionedPackage -Online -ErrorAction SilentlyContinue
+}
+Write-Host "Bloatware removed." -ForegroundColor Green
+
+# 2. Отключение телеметрии и слежки
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" -Name "AllowTelemetry" -Value 0 -Type DWord -Force
+Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search" -Name "AllowSearchToUseLocation" -Value 0 -Type DWord -Force
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" /v "AllowTelemetry" /t REG_DWORD /d 0 /f
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting" /v "Disabled" /t REG_DWORD /d 1 /f
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Privacy" /v "TailoredExperiencesWithDiagnosticsDataEnabled" /t REG_DWORD /d 0 /f
+Write-Host "Telemetry disabled." -ForegroundColor Green
+
+# 3. Оптимизация автозагрузки и сервисов (только ненужные)
+$ServicesToDisable = @(
+  "DiagTrack",           # Connected User Experiences and Telemetry
+  "dmwappushservice",    # WAP Push Message Routing
+  "RetailDemo",          # Retail Demo Service
+  "WSearch",             # Windows Search (если не пользуешься поиском — иначе не трогай)
+  "SysMain",             # Superfetch / SysMain (на SSD можно отключить)
+)
+foreach ($Svc in $ServicesToDisable) {
+  Set-Service -Name $Svc -StartupType Disabled -ErrorAction SilentlyContinue
+  Stop-Service -Name $Svc -ErrorAction SilentlyContinue -Force
+}
+Write-Host "Services optimized." -ForegroundColor Green
+
+# 4. Визуальные эффекты → Производительность
+reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" /v "VisualFXSetting" /t REG_DWORD /d 2 /f
+Write-Host "Visual effects set to performance." -ForegroundColor Green
+
+# 5. Очистка временных файлов
+Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -Path "C:\Windows\Temp\*" -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "Temp files cleaned." -ForegroundColor Green
+
+# 6. Включение "Режима игры" и Hardware-Accelerated GPU Scheduling
+reg add "HKCU\Software\Microsoft\GameBar" /v "AutoGameModeEnabled" /t REG_DWORD /d 1 /f
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v "HwSchMode" /t REG_DWORD /d 2 /f
+Write-Host "Game Mode + HAGS enabled." -ForegroundColor Green
+
+Write-Host "`n✅ Оптимизация завершена. Рекомендуется перезагрузка." -ForegroundColor Cyan
+
+══════════════════════════════════════════
+DOCKER COMPOSE — УНИВЕРСАЛЬНЫЙ СТЕК (ПОД ЛЮБОЙ ПРОЕКТ)
+══════════════════════════════════════════
+# docker-compose.yml — положи в корень проекта
+version: "3.9"
+
+services:
+  # --- Основное приложение (Python/FastAPI/aiogram) ---
+  app:
+    build: .
+    container_name: ${PROJECT_NAME}_app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/${POSTGRES_DB}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ./logs:/app/logs
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+        reservations:
+          cpus: "0.5"
+          memory: 256M
+
+  # --- PostgreSQL ---
+  db:
+    image: postgres:16-alpine
+    container_name: ${PROJECT_NAME}_db
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=${POSTGRES_DB}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+
+  # --- Redis ---
+  redis:
+    image: redis:7-alpine
+    container_name: ${PROJECT_NAME}_redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # --- Nginx (reverse proxy + SSL) ---
+  nginx:
+    image: nginx:alpine
+    container_name: ${PROJECT_NAME}_nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./certbot/conf:/etc/letsencrypt:ro
+      - ./certbot/www:/var/www/certbot:ro
+    depends_on:
+      - app
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # --- Certbot (авто-SSL Let's Encrypt) ---
+  certbot:
+    image: certbot/certbot
+    container_name: ${PROJECT_NAME}_certbot
+    restart: "no"
+    volumes:
+      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/www:/var/www/certbot
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew > /dev/null 2>&1; sleep 12h & wait $${!}; done'"
+
+  # --- Prometheus (метрики) ---
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: ${PROJECT_NAME}_prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.console.libraries=/etc/prometheus/console_libraries'
+      - '--web.console.templates=/etc/prometheus/consoles'
+
+  # --- Grafana (дашборды) ---
+  grafana:
+    image: grafana/grafana:latest
+    container_name: ${PROJECT_NAME}_grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_PASSWORD}
+      - GF_INSTALL_PLUGINS=grafana-piechart-panel
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/datasources:/etc/grafana/provisioning/datasources:ro
+    depends_on:
+      - prometheus
+
+  # --- Loki (логи) + Promtail ---
+  loki:
+    image: grafana/loki:latest
+    container_name: ${PROJECT_NAME}_loki
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki-config.yml:/etc/loki/local-config.yaml:ro
+      - loki_data:/loki
+
+  promtail:
+    image: grafana/promtail:latest
+    container_name: ${PROJECT_NAME}_promtail
+    restart: unless-stopped
+    volumes:
+      - ./logs:/var/log/app:ro
+      - ./promtail-config.yml:/etc/promtail/config.yml:ro
+    depends_on:
+      - loki
+
+  # --- Uptime Kuma (мониторинг аптайма) ---
+  uptime:
+    image: louislam/uptime-kuma:latest
+    container_name: ${PROJECT_NAME}_uptime
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - uptime_data:/app/data
+
+volumes:
+  db_data:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+  loki_data:
+  uptime_data:
+
+networks:
+  default:
+    name: ${PROJECT_NAME}_network
+
+# .env.example (скопируй в .env и заполни)
+# PROJECT_NAME=mybot
+# POSTGRES_DB=mybot
+# GRAFANA_PASSWORD=changeme
+# BOT_TOKEN=123:ABC...
+# ADMIN_IDS=123456789
+# DATABASE_URL=postgresql+asyncpg://postgres:postgres@db:5432/mybot
+# REDIS_URL=redis://redis:6379/0
+
+# nginx.conf (базовый)
+# events { worker_connections 1024; }
+# http {
+#   upstream app { server app:8000; }
+#   server {
+#     listen 80;
+#     server_name yourdomain.com;
+#     location / { proxy_pass http://app; proxy_set_header Host $$host; proxy_set_header X-Real-IP $$remote_addr; }
+#     location /.well-known/acme-challenge/ { root /var/www/certbot; }
+#   }
+# }
+
+# prometheus.yml (базовый)
+# global: { scrape_interval: 15s }
+# scrape_configs:
+#   - job_name: 'prometheus'; static_configs: [{ targets: ['localhost:9090'] }]
+#   - job_name: 'app'; static_configs: [{ targets: ['app:8000'] }]
+#   - job_name: 'nginx'; static_configs: [{ targets: ['nginx:80'] }]
+#   - job_name: 'node-exporter'; static_configs: [{ targets: ['host.docker.internal:9100'] }]
+
+# Запуск: docker compose up -d --build
+# Логи: docker compose logs -f app
+# Обновление: docker compose pull && docker compose up -d --build
+# Бэкап БД: docker compose exec db pg_dump -U postgres mybot > backup_$(date +%F).sql
+
