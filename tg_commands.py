@@ -14,11 +14,13 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 import urllib.request
 
 import config
 import db
 import delivery
+import gshop
 import notifier
 from import_stock import parse_line
 
@@ -27,16 +29,24 @@ log = logging.getLogger("tg")
 API_URL = "https://api.telegram.org/bot{token}/{method}"
 
 HELP = (
-    "🤖 Команды бота:\n"
-    "/stats — остатки склада\n"
+    "🤖 Команды админа (владелец):\n"
+    "/stats — склад, GufeShop, выручка\n"
+    "/stock — остатки и что заканчивается\n"
+    "/lots — все лоты FunPay\n"
+    "/lot <id> — инфо о лоте (id лота или № каталога)\n"
+    "/edit <id> title|desc|price <текст> — изменить лот\n"
+    "/addlot <№ каталога> [id-шаблона] — выставить новый лот\n"
+    "/restock — пополнить автовыдачу всех цифровых лотов\n"
+    "/raise — поднять лоты\n"
+    "/sync — синхронизировать лоты с каталогом\n"
+    "/pause — снять все лоты GufeShop с продажи\n"
+    "/resume — вернуть лоты GufeShop в продажу\n"
+    "/report — отчёт за сутки\n"
     "/add — загрузить основные аккаунты (для продажи)\n"
     "/bonus — загрузить бонусные аккаунты (за отзыв)\n"
     "/cancel — выйти из режима загрузки\n\n"
-    "Как загрузить:\n"
-    "1. Отправь /add (или /bonus)\n"
-    "2. Пришли аккаунты: текстом (по строке login:password) "
-    "или файлом .txt\n"
-    "3. После загрузки удали своё сообщение с паролями из чата 🧹"
+    "Аккаунты: /add или /bonus → текст login:password или файл .txt.\n"
+    "После загрузки удали своё сообщение с паролями 🧹"
 )
 
 KIND_LABEL = {
@@ -131,12 +141,201 @@ def process_accounts(client, kind: str, text: str) -> str:
 def _stats_text() -> str:
     s = db.stats()
     return (
-        "📦 Склад:\n"
+        "📦 Склад CPM:\n"
         f"• Основные (продажа): свободно {s['main']['free']}, продано {s['main']['sold']}\n"
         f"• Бонусные (отзыв): свободно {s['bonus']['free']}, продано {s['bonus']['sold']}\n"
         f"• Заказов в базе: {s['orders']}\n"
-        f"• Лот: {config.LOT_ID} — {config.LOT_PRICE:.2f}₽"
+        f"• Лот: {config.LOT_ID} — {config.LOT_PRICE:.2f}₽\n\n"
+        + gshop.stock_lines()
     )
+
+
+def _resolve_lot_id(arg: str):
+    """ID лота FunPay по номеру лота или ID каталога."""
+    arg = arg.strip().lstrip("#")
+    if arg.isdigit() and len(arg) >= 7:
+        return arg
+    item = gshop.find_item(arg)
+    if item and item.get("funpay_offer_id"):
+        return str(item["funpay_offer_id"])
+    return arg
+
+
+def _cmd_lots(client) -> str:
+    try:
+        lots = client.get_my_lots()
+    except Exception as exc:
+        return f"⚠️ Не удалось получить лоты: {exc}"
+    if not lots:
+        return "Лотов нет (или dry-run)."
+    lines = [f"🏷 Лоты FunPay ({len(lots)}):"]
+    for lot in lots[:40]:
+        lines.append(f"• {lot['id']} — {lot['title'][:55]} — {lot['price']:.2f}₽")
+    if len(lots) > 40:
+        lines.append(f"…и ещё {len(lots) - 40}. /lot <id> — подробнее.")
+    return "\n".join(lines)
+
+
+def _cmd_lot(client, arg: str) -> str:
+    if not arg:
+        return "Использование: /lot <id лота или № каталога>"
+    lot_id = _resolve_lot_id(arg)
+    try:
+        d = client.get_lot_dict(lot_id)
+    except Exception as exc:
+        return f"⚠️ Лот {lot_id}: ошибка: {exc}"
+    item = gshop.find_item(arg) or gshop.find_item(lot_id)
+    lines = [
+        f"🏷 Лот {lot_id}",
+        f"Название: {d.get('title')}",
+        f"Цена: {d.get('price')}₽ | Наличие: {d.get('amount')} | Активен: {d.get('active')}",
+        f"Автовыдача: {'вкл' if d.get('auto_delivery') else 'выкл'} | secrets: {len(d.get('secrets') or [])}",
+        f"Описание: {len(d.get('description') or '')} симв.",
+    ]
+    if item:
+        lines.append(f"Каталог: #{item.get('id')} — {item.get('title')}")
+    return "\n".join(lines)
+
+
+def _cmd_edit(client, rest: str) -> str:
+    parts = rest.split(None, 2)
+    if len(parts) < 3:
+        return "Формат: /edit <id> title|desc|price <значение>"
+    lot_id = _resolve_lot_id(parts[0])
+    field = parts[1].lower()
+    value = parts[2].strip()
+    kwargs = {}
+    if field in ("title", "название", "name"):
+        kwargs["title"] = value
+    elif field in ("desc", "description", "описание"):
+        kwargs["description"] = value
+    elif field in ("price", "цена"):
+        try:
+            kwargs["price"] = float(value.replace(",", "."))
+        except ValueError:
+            return "❌ Цена должна быть числом"
+    else:
+        return "Поле: title | desc | price"
+    try:
+        client.save_lot_dict(lot_id, **kwargs)
+    except Exception as exc:
+        return f"⚠️ Не удалось сохранить лот {lot_id}: {exc}"
+    return f"✅ Лот {lot_id} обновлён ({field})."
+
+
+def _cmd_addlot(client, rest: str) -> str:
+    parts = rest.split()
+    if not parts:
+        return "Формат: /addlot <№ каталога> [id-шаблона]"
+    item = gshop.find_item(parts[0])
+    if not item:
+        return f"❌ Товар {parts[0]} не найден в каталоге"
+    template_id = parts[1] if len(parts) > 1 else ""
+    try:
+        msg = gshop.create_lot_from_catalog(client, item, template_id)
+    except Exception as exc:
+        return f"⚠️ Не удалось создать лот: {exc}"
+    notifier.send(msg)
+    return msg
+
+
+def _cmd_restock_info(client) -> str:
+    lines = [_stats_text(), "", "⚠️ Что заканчивается:"]
+    s = db.stats()
+    if s["main"]["free"] < 10:
+        lines.append(f"• Основные аккаунты: осталось {s['main']['free']} — закинь /add")
+    if s["bonus"]["free"] < 10:
+        lines.append(f"• Бонусные аккаунты: осталось {s['bonus']['free']} — закинь /bonus")
+    links = gshop.load_links()
+    no_link = [x for x in gshop.gshop_lots() if not links.get(str(x.get("funpay_offer_id")))]
+    if no_link:
+        lines.append(f"• Цифровые лоты без ссылки: {len(no_link)}")
+    if len(lines) == 3:
+        lines.append("• Всё в наличии ✅")
+    return "\n".join(lines)
+
+
+def _cmd_restock(client) -> str:
+    parts = []
+    try:
+        parts.append(gshop.restock_all(client))
+    except Exception as exc:
+        parts.append(f"GufeShop restock: ошибка — {exc}")
+    try:
+        delivery.sync_lot(client)
+        parts.append("CPM-лот синхронизирован")
+    except Exception as exc:
+        parts.append(f"CPM sync: ошибка — {exc}")
+    try:
+        parts.append("Склад: " + gshop.auto_import_stock())
+    except Exception as exc:
+        parts.append(f"Автоимпорт: {exc}")
+    return "\n".join(parts)
+
+
+def _cmd_raise(client) -> str:
+    groups = scheduler_groups(client)
+    ok = 0
+    waits = 0
+    fails = 0
+    for cid, sid, name in groups:
+        try:
+            res, wait = client.raise_lots_group(cid, sid)
+        except Exception:
+            res, wait = False, 0
+        if res:
+            ok += 1
+        elif wait:
+            waits += 1
+        else:
+            fails += 1
+    return f"📈 Поднятие лотов: успешно {ok}, с паузой {waits}, ошибок {fails} (групп {len(groups)})."
+
+
+def scheduler_groups(client):
+    try:
+        import scheduler
+        return scheduler._get_groups(client)
+    except Exception:
+        return []
+
+
+def _cmd_pause_resume(client, active: bool) -> str:
+    items = gshop.gshop_lots()
+    done = 0
+    errors = 0
+    for item in items:
+        oid = item.get("funpay_offer_id")
+        if not oid:
+            continue
+        try:
+            client.save_lot_dict(oid, active=active)
+            done += 1
+        except Exception:
+            errors += 1
+        time.sleep(0.25)
+    state = "возвращены в продажу" if active else "сняты с продажи"
+    return f"⏸/▶️ Лоты GufeShop {state}: {done}, ошибок {errors}."
+
+
+def _cmd_report() -> str:
+    gs = db.gshop_stats()
+    rows = db.gshop_list(200)
+    day = int(time.time()) - 86400
+    today = [r for r in rows if int(r.get("created_at") or 0) >= day]
+    s = db.stats()
+    lines = [
+        "📊 Отчёт за сутки",
+        f"• GufeShop: заказов за сутки {len(today)} на {sum(float(r.get('price') or 0) for r in today):.2f}₽",
+        f"• GufeShop всего: заказов {gs['orders']} на {gs['sum']:.2f}₽, бонусов {gs['bonuses']}, ответов {gs['replies']}",
+        f"• CPM склад: основных {s['main']['free']} (продано {s['main']['sold']}), бонусных {s['bonus']['free']} (продано {s['bonus']['sold']})",
+        f"• Лотов GufeShop в каталоге: {len(gshop.gshop_lots())}",
+    ]
+    if today:
+        lines.append("\nПоследние заказы GufeShop:")
+        for r in today[:10]:
+            lines.append(f"• #{r['order_id']} {r.get('buyer')} — {r.get('title','')[:40]} — {float(r.get('price') or 0):.2f}₽")
+    return "\n".join(lines)
 
 
 def _get_wait() -> str:
@@ -170,6 +369,59 @@ def _handle_update(client, upd: dict) -> None:
 
     if cmd == "/stats":
         notifier.send(_stats_text())
+        return
+
+    if cmd == "/stock":
+        notifier.send(_cmd_restock_info(client))
+        return
+
+    if cmd == "/lots":
+        notifier.send(_cmd_lots(client))
+        return
+
+    if cmd == "/lot":
+        notifier.send(_cmd_lot(client, rest))
+        return
+
+    if cmd == "/edit":
+        notifier.send(_cmd_edit(client, rest))
+        return
+
+    if cmd == "/addlot":
+        notifier.send(_cmd_addlot(client, rest))
+        return
+
+    if cmd == "/restock":
+        notifier.send(_cmd_restock(client))
+        return
+
+    if cmd == "/raise":
+        notifier.send(_cmd_raise(client))
+        return
+
+    if cmd == "/sync":
+        try:
+            parts = [gshop.sync_batch(client, limit=25)]
+        except Exception as exc:
+            parts = [f"GufeShop sync: ошибка — {exc}"]
+        try:
+            delivery.sync_lot(client)
+            parts.append("CPM-лот синхронизирован")
+        except Exception as exc:
+            parts.append(f"CPM sync: ошибка — {exc}")
+        notifier.send("\n".join(parts))
+        return
+
+    if cmd == "/pause":
+        notifier.send(_cmd_pause_resume(client, False))
+        return
+
+    if cmd == "/resume":
+        notifier.send(_cmd_pause_resume(client, True))
+        return
+
+    if cmd == "/report":
+        notifier.send(_cmd_report())
         return
 
     if cmd == "/cancel":

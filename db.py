@@ -41,6 +41,21 @@ CREATE TABLE IF NOT EXISTS kv (
     key TEXT PRIMARY KEY,
     value TEXT
 );
+
+CREATE TABLE IF NOT EXISTS gshop_orders (
+    order_id TEXT PRIMARY KEY,
+    buyer TEXT DEFAULT '',
+    title TEXT DEFAULT '',
+    offer_id TEXT DEFAULT '',
+    price REAL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    delivered_at INTEGER,
+    reply_sent INTEGER DEFAULT 0,
+    bonus_sent INTEGER DEFAULT 0,
+    review_stars INTEGER DEFAULT 0,
+    review_text TEXT DEFAULT '',
+    admin_reviewed INTEGER DEFAULT 0
+);
 """
 
 
@@ -419,5 +434,96 @@ def set_kv(key: str, value: str) -> None:
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 (key, str(value)),
             )
+        finally:
+            conn.close()
+
+
+# ===== GufeShop: цифровые лоты, отзывы и бонусы =====
+
+def gshop_add_order(order_id: str, buyer: str, title: str, offer_id: str = "", price: float = 0) -> bool:
+    """Регистрирует заказ GufeShop. True — если заказ новый."""
+    now = int(time.time())
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO gshop_orders(order_id, buyer, title, offer_id, price, created_at, delivered_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (str(order_id), buyer or "", title or "", str(offer_id or ""), float(price or 0), now, now),
+            )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def gshop_get_order(order_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute("SELECT * FROM gshop_orders WHERE order_id = ?", (str(order_id),)).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+
+def gshop_pending_reviews(limit: int = 200) -> list[dict]:
+    """Заказы GufeShop, по которым ещё не обработан отзыв (ответ или бонус)."""
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM gshop_orders WHERE reply_sent = 0 OR bonus_sent = 0 "
+                "ORDER BY created_at DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def gshop_mark_reply(order_id: str) -> None:
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("UPDATE gshop_orders SET reply_sent = 1 WHERE order_id = ?", (str(order_id),))
+        finally:
+            conn.close()
+
+
+def gshop_mark_bonus(order_id: str, stars: int = 0, review_text: str = "") -> None:
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE gshop_orders SET bonus_sent = 1, review_stars = ?, review_text = ?, "
+                "admin_reviewed = 1 WHERE order_id = ?",
+                (int(stars or 0), review_text or "", str(order_id)),
+            )
+        finally:
+            conn.close()
+
+
+def gshop_list(limit: int = 500) -> list[dict]:
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM gshop_orders ORDER BY created_at DESC LIMIT ?", (int(limit),)
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def gshop_stats() -> dict:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS c, COALESCE(SUM(price), 0) AS s, "
+                "COALESCE(SUM(bonus_sent), 0) AS b, COALESCE(SUM(reply_sent), 0) AS r "
+                "FROM gshop_orders"
+            ).fetchone()
+            return {"orders": int(row["c"]), "sum": float(row["s"] or 0),
+                    "bonuses": int(row["b"] or 0), "replies": int(row["r"] or 0)}
         finally:
             conn.close()

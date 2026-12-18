@@ -1,0 +1,509 @@
+"""GufeShop: цифровые лоты FunPay — заказы, отзывы, бонусы, автопополнение и синхронизация.
+
+Работает вместе с основным CPM-ботом (funpay-bot):
+  * ловит заказы GufeShop по названию лота из gufe_catalog.json;
+  * пишет покупателю, что он купил, и желает «Приходите ещё!»;
+  * после отзыва сам отвечает на отзыв и отправляет GufeShop Bonus Pack;
+  * следит, чтобы названия/описания/автовыдача всех 142 лотов не откатывались;
+  * пополняет автовыдачу (secrets) и наличие цифровых лотов.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+import config
+import db
+import notifier
+
+log = logging.getLogger("gshop")
+_lock = threading.RLock()
+
+BASE_DIR = Path(__file__).resolve().parent
+CATALOG_FILE = BASE_DIR / "gufe_catalog.json"
+LINKS_FILE = BASE_DIR / "gshop_links.json"
+BONUS_URL = "https://raw.githubusercontent.com/roikovgafurcon3-lab/funpay-bot/main/assets/gufe_bonus_pack.zip"
+PAYMENT_MSG = (
+    "✅ Спасибо за покупку! Ссылка на товар — в сообщении выше. "
+    "🎁 Бонус за отзыв (GufeShop Bonus Pack) придёт в этот чат автоматически после отзыва. "
+    "🏷 GufeShop — цифровые товары с автовыдачей 24/7. Приходите ещё!"
+)
+
+
+def load_catalog() -> list[dict]:
+    if not CATALOG_FILE.exists():
+        return []
+    try:
+        return json.loads(CATALOG_FILE.read_text(encoding="utf-8"))
+    except Exception as exc:
+        log.warning("Не удалось прочитать каталог GufeShop: %s", exc)
+        return []
+
+
+def load_links() -> dict[str, str]:
+    if not LINKS_FILE.exists():
+        return {}
+    try:
+        return json.loads(LINKS_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _norm(s: str) -> str:
+    return " ".join(str(s or "").split()).strip().lower()
+
+
+_CATALOG: list[dict] | None = None
+_BY_TITLE: dict[str, dict] | None = None
+_BY_OFFER: dict[str, dict] | None = None
+
+
+def _index():
+    global _CATALOG, _BY_TITLE, _BY_OFFER
+    if _CATALOG is None:
+        _CATALOG = load_catalog()
+        _BY_TITLE = {}
+        _BY_OFFER = {}
+        for item in _CATALOG:
+            if item.get("title"):
+                _BY_TITLE[_norm(item["title"])] = item
+            if item.get("funpay_offer_id"):
+                _BY_OFFER[str(item["funpay_offer_id"])] = item
+    return _CATALOG, _BY_TITLE, _BY_OFFER
+
+
+def find_item_by_title(title: str) -> dict | None:
+    _, by_title, _ = _index()
+    t = _norm(title)
+    if not t:
+        return None
+    if t in by_title:
+        return by_title[t]
+    # FunPay может обрезать название или добавить категорию
+    for k, item in by_title.items():
+        if len(k) > 12 and (t.startswith(k) or k.startswith(t) or k in t):
+            return item
+    return None
+
+
+def find_item(id_or_offer: str) -> dict | None:
+    _, _, by_offer = _index()
+    key = str(id_or_offer).strip().lstrip("#")
+    if key in by_offer:
+        return by_offer[key]
+    for item in _index()[0]:
+        if str(item.get("id")) == key:
+            return item
+    # поиск по части названия
+    q = _norm(key)
+    for item in _index()[0]:
+        if q and q in _norm(item.get("title")):
+            return item
+    return None
+
+
+def gshop_lots() -> list[dict]:
+    return [x for x in _index()[0] if x.get("funpay_offer_id")]
+
+
+# ===== сообщения покупателям =====
+
+def _order_message(item: dict, order_id: str, buyer: str) -> str:
+    title = item.get("title") or "цифровой товар GufeShop"
+    link = load_links().get(str(item.get("funpay_offer_id") or ""), "")
+    link_line = (f"🔗 Скачать архив: {link}\n" if link else "")
+    return (
+        f"✅ Заказ #{order_id} выполнен!\n\n"
+        f"🛍 Вы купили: {title}\n"
+        f"📦 Что входит: файлы и материалы согласно описанию лота + инструкция guide.md/README.\n"
+        f"{link_line}"
+        f"⚡ Ссылка также приходит в чат автоматически (автовыдача FunPay / бот 24/7).\n"
+        f"⚙️ Скачайте архив, распакуйте и следуйте инструкции — займёт 5–15 минут.\n"
+        f"💬 Если ссылка не пришла или что-то не открывается — напишите в чат, поможем.\n\n"
+        f"🎁 За отзыв — GufeShop Bonus Pack (50 аватарок, 20 обонов, 10 тем и 5 чек-листов) "
+        f"придёт сюда автоматически.\n"
+        f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
+        f"Спасибо за покупку! Приходите ещё! 🙌"
+    ).replace("обонов", "обоев")
+
+
+def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
+    title = item.get("title") if item else "цифровой товар GufeShop"
+    return (
+        f"🎁 Спасибо за отзыв! Ваш бонус — GufeShop Bonus Pack.\n\n"
+        f"🛍 Вы покупали: {title} (заказ #{order_id})\n"
+        f"🔗 Скачать бонус: {BONUS_URL}\n"
+        f"📦 Что внутри: 50 аватарок PNG, 20 обоев JPG, 10 тем (CSS/JSON), "
+        f"5 чек-листов и шпаргалок, промпты для нейросетей.\n"
+        f"⚙️ Распакуйте архив и пользуйтесь — устанавливать ничего не нужно.\n\n"
+        f"💻 Коплю на компьютер — буду рад каждой копейке! 💵 Спасибо, что помогаете!\n"
+        f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
+        f"Приходите ещё! Будем рады видеть вас снова! 🙌"
+    )
+
+
+def _review_reply() -> str:
+    fn = BASE_DIR / "review_reply_gshop.txt"
+    if fn.exists():
+        return fn.read_text(encoding="utf-8").strip()
+    return "✨ Спасибо за отзыв! Рады, что всё понравилось. 🏷 GufeShop — приходите ещё!"
+
+
+# ===== заказы =====
+
+def handle_new_order(client, ev) -> bool:
+    """Если заказ относится к GufeShop — обрабатывает и возвращает True."""
+    item = find_item_by_title(getattr(ev, "title", "") or "")
+    if item is None:
+        # иногда в событии нет названия — уточняем по заказу
+        try:
+            info = client.order_info(ev.order_id)
+        except Exception:
+            info = {}
+        item = find_item_by_title(info.get("title") or "")
+        if item is None:
+            return False
+    order_id = str(ev.order_id)
+    is_new = db.gshop_add_order(order_id, ev.buyer, item["title"], item.get("funpay_offer_id", ""), ev.price)
+    if not is_new:
+        log.info("GufeShop: заказ #%s уже обработан", order_id)
+        return True
+
+    try:
+        ok = client.send_to_buyer(ev.buyer, _order_message(item, order_id, ev.buyer))
+    except Exception as exc:
+        log.warning("GufeShop: не удалось отправить сообщение покупателю %s: %s", ev.buyer, exc)
+        ok = False
+    log.info("GufeShop: заказ #%s (%s) — %s | сообщение: %s", order_id, ev.buyer, item["title"], ok)
+    notifier.send(
+        f"🛒 Покупка GufeShop\n"
+        f"Заказ: #{order_id}\nПокупатель: {ev.buyer}\n"
+        f"Товар: {item['title']}\nСумма: {ev.price:.2f}₽\n"
+        f"Сообщение покупателю: {'отправлено ✅' if ok else 'не отправлено ⚠️'}"
+    )
+    return True
+
+
+def scan_orders(client, announce: bool = True) -> int:
+    """Находит заказы GufeShop в списке продаж и регистрирует их."""
+    try:
+        orders = client.recent_orders()
+    except Exception as exc:
+        log.warning("GufeShop: не удалось получить заказы: %s", exc)
+        return 0
+    baseline = db.review_baseline_at()
+    found = 0
+    for ev in orders:
+        item = find_item_by_title(getattr(ev, "title", "") or "")
+        if item is None:
+            continue
+        if db.gshop_get_order(ev.order_id):
+            continue
+        # старые заказы (до запуска) не спамим бонусами
+        old = False
+        try:
+            from delivery import _order_epoch
+            epoch = _order_epoch(ev)
+            if epoch is not None and baseline > 0 and epoch < baseline:
+                old = True
+        except Exception:
+            pass
+        if old:
+            db.gshop_add_order(ev.order_id, ev.buyer, item["title"], item.get("funpay_offer_id", ""), ev.price)
+            db.gshop_mark_reply(ev.order_id)
+            db.gshop_mark_bonus(ev.order_id, 0, "")
+            found += 1
+            continue
+        if announce:
+            if handle_new_order(client, ev):
+                found += 1
+        else:
+            db.gshop_add_order(ev.order_id, ev.buyer, item["title"], item.get("funpay_offer_id", ""), ev.price)
+            found += 1
+    return found
+
+
+def process_reviews(client) -> int:
+    """Ответ продавца на отзыв + автоматическая выдача бонуса GufeShop Bonus Pack."""
+    done = 0
+    for row in db.gshop_pending_reviews():
+        order_id = row["order_id"]
+        try:
+            info = client.order_info(order_id)
+        except Exception as exc:
+            log.debug("GufeShop: отзыв #%s пока не проверить: %s", order_id, exc)
+            continue
+        if not info.get("has_review"):
+            continue
+        stars = int(info.get("review_stars") or 0)
+        rtext = info.get("review_text") or ""
+        buyer = info.get("buyer") or row.get("buyer") or ""
+        item = find_item_by_title(row.get("title") or "") or find_item(row.get("offer_id") or "")
+
+        # 1) Ответ продавца (без просьбы про ПК — только вежливость!)
+        if not row.get("reply_sent"):
+            if info.get("review_reply"):
+                db.gshop_mark_reply(order_id)
+            else:
+                try:
+                    ok = client.reply_review(order_id, _review_reply())
+                    if ok:
+                        db.gshop_mark_reply(order_id)
+                        log.info("GufeShop: ответ на отзыв #%s опубликован", order_id)
+                except Exception as exc:
+                    log.warning("GufeShop: ответ на отзыв #%s не отправлен: %s", order_id, exc)
+
+        # 2) Бонус в чат
+        if not row.get("bonus_sent"):
+            try:
+                ok = client.send_to_buyer(buyer, _bonus_message(item, order_id, buyer))
+            except Exception as exc:
+                log.warning("GufeShop: бонус #%s не отправлен: %s", order_id, exc)
+                ok = False
+            if ok:
+                db.gshop_mark_bonus(order_id, stars, rtext)
+                done += 1
+                log.info("GufeShop: бонус за отзыв #%s (%s★) выдан", order_id, stars)
+                notifier.send(
+                    f"🎁 Отзыв GufeShop\nЗаказ: #{order_id}\nПокупатель: {buyer}\n"
+                    f"Товар: {row.get('title')}\nОценка: {stars}★\n"
+                    f"Отзыв: {rtext or '—'}\nБонус (GufeShop Bonus Pack) выдан автоматически ✅"
+                )
+    return done
+
+
+# ===== автопополнение и синхронизация лотов =====
+
+def sync_lot_item(client, item: dict, links: dict[str, str]) -> str:
+    """Приводит один цифровой лот к каталогу; пополняет автовыдачу при нехватке."""
+    offer_id = str(item.get("funpay_offer_id") or "")
+    if not offer_id:
+        return "нет offer_id"
+    lot = client.get_lot_dict(offer_id)
+    changes: list[str] = []
+    title = item.get("title") or ""
+    desc = item.get("description") or ""
+    link = links.get(offer_id) or ""
+    chat_only = db.get_kv(f"gshop_chatonly:{offer_id}") == "1"
+
+    title_ok = lot["title"] == title
+    desc_ok = lot["description"] == desc
+    secrets = list(lot.get("secrets") or [])
+    auto = bool(lot.get("auto_delivery"))
+    amount = int(lot.get("amount") or 0)
+    active = bool(lot.get("active"))
+    payment_ok = (lot.get("payment_msg") or "").strip() == PAYMENT_MSG
+
+    if chat_only:
+        delivery_ok = True
+    else:
+        delivery_ok = bool(secrets) and auto and amount >= 5
+    need = not (title_ok and desc_ok and delivery_ok and active and payment_ok)
+    if not need:
+        return "ok"
+    if not title_ok:
+        changes.append("название")
+    if not desc_ok:
+        changes.append("описание")
+    trying_secrets = False
+    if not chat_only and not delivery_ok:
+        if not secrets or not auto:
+            if link:
+                secrets = [link] * 50
+                trying_secrets = True
+                changes.append("автовыдача (secrets)")
+            else:
+                changes.append("НЕТ ссылки")
+        if amount < 5:
+            amount = 50
+            changes.append("наличие→50")
+    if not active:
+        changes.append("активирован")
+    if not payment_ok:
+        changes.append("сообщение после оплаты")
+
+    client.save_lot_dict(
+        offer_id,
+        title=title,
+        description=desc,
+        amount=amount if not chat_only else None,
+        active=True,
+        secrets=secrets if not chat_only else None,
+        auto_delivery=(bool(secrets) if not chat_only else None),
+        payment_msg=PAYMENT_MSG,
+    )
+    if trying_secrets:
+        try:
+            after = client.get_lot_dict(offer_id)
+            if not after.get("auto_delivery") or not after.get("secrets"):
+                db.set_kv(f"gshop_chatonly:{offer_id}", "1")
+                changes.append("чат-выдача (FunPay не поддерживает автовыдачу в этой категории)")
+        except Exception:
+            pass
+    return ", ".join(changes)
+
+
+def sync_batch(client, limit: int = 12) -> str:
+    """Проверяет и чинит до `limit` цифровых лотов за один проход (чтобы не спамить FunPay)."""
+    lots = gshop_lots()
+    if not lots:
+        return "каталог GufeShop пуст"
+    links = load_links()
+    try:
+        idx = int(db.get_kv("gshop_sync_idx") or 0)
+    except ValueError:
+        idx = 0
+    idx %= len(lots)
+    repaired: list[str] = []
+    errors = 0
+    checked = 0
+    for k in range(min(limit, len(lots))):
+        item = lots[(idx + k) % len(lots)]
+        try:
+            res = sync_lot_item(client, item, links)
+            checked += 1
+            if res != "ok":
+                repaired.append(f"#{item.get('id')} {item.get('title','')[:35]} — {res}")
+        except Exception as exc:
+            errors += 1
+            log.warning("GufeShop: ошибка синхронизации лота %s: %s", item.get("funpay_offer_id"), exc)
+        time.sleep(0.25)
+    db.set_kv("gshop_sync_idx", str((idx + limit) % len(lots)))
+    msg = f"GufeShop sync: проверено {checked}, исправлено {len(repaired)}, ошибок {errors}"
+    if repaired:
+        log.info("%s | %s", msg, "; ".join(repaired[:5]))
+    return msg
+
+
+def restock_all(client) -> str:
+    """Проверяет все цифровые лоты и пополняет автовыдачу/наличие."""
+    links = load_links()
+    fixed = 0
+    errors = 0
+    for item in gshop_lots():
+        try:
+            res = sync_lot_item(client, item, links)
+            if res != "ok":
+                fixed += 1
+                log.info("GufeShop restock #%s: %s", item.get("id"), res)
+        except Exception as exc:
+            errors += 1
+            log.warning("GufeShop restock %s: %s", item.get("funpay_offer_id"), exc)
+        time.sleep(0.25)
+    return f"🔄 Автопополнение GufeShop: исправлено {fixed}, ошибок {errors}, всего лотов {len(gshop_lots())}"
+
+
+def stock_lines() -> str:
+    cat = _index()[0]
+    gs = db.gshop_stats()
+    return (
+        f"🛍 GufeShop: лотов в каталоге с FunPay: {len(gshop_lots())} / {len(cat)}\n"
+        f"• Заказов GufeShop: {gs['orders']} на {gs['sum']:.2f}₽\n"
+        f"• Отзывов обработано: {gs['bonuses']}, ответов: {gs['replies']}\n"
+        f"• Бонус-пак: {BONUS_URL}"
+    )
+
+
+# ===== автоимпорт склада из файлов (чтобы товары не заканчивались) =====
+
+def auto_import_stock() -> str:
+    """Если склад основных/бонусных аккаунтов пуст — подтягивает из txt-файлов."""
+    from import_stock import parse_line
+    out = []
+    for kind, filename in (("main", "accounts_new.txt"), ("bonus", "bonus.txt")):
+        path = BASE_DIR / filename
+        if not path.exists():
+            continue
+        free = db.free_count(kind)
+        if free > 5:
+            continue
+        rows = []
+        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            parsed = parse_line(line.strip())
+            if parsed is not None:
+                rows.append(parsed)
+        if not rows:
+            notifier.send(f"⚠️ Склад {kind} пуст, а файл {filename} не найден/пуст — пополни вручную.")
+            continue
+        added = db.add_accounts(rows, kind=kind)
+        out.append(f"{filename}: +{added} ({kind})")
+        notifier.send(f"♻️ Автопополнение склада {kind}: добавлено {added} из {filename}")
+    return "; ".join(out) if out else "склад в норме"
+
+
+def create_lot_from_catalog(client, item: dict, template_id: str = "") -> str:
+    """Создаёт новый лот FunPay из товара каталога (по шаблону существующего лота)."""
+    title = item.get("title") or ""
+    desc = item.get("description") or ""
+    if not title or not desc:
+        return "❌ У товара нет названия/описания"
+    old_offer = str(item.get("funpay_offer_id") or "")
+    link = load_links().get(old_offer) or ""
+    if not link:
+        return ("❌ Для этого товара ещё нет готового файла/ссылки. "
+                "Выбери товар из уже выставленных (у него есть offer id и ссылка).")
+    try:
+        before = {str(x["id"]) for x in client.get_my_lots()}
+    except Exception:
+        before = set()
+    tpl = str(template_id or "").strip()
+    if not tpl:
+        # ищем лот в той же подкатегории
+        node = str(item.get("funpay_node_id") or "")
+        try:
+            for lot in client.get_my_lots():
+                if node and str(lot.get("subcategory_id")) == node:
+                    tpl = str(lot["id"])
+                    break
+            if not tpl:
+                lots = gshop_lots()
+                tpl = str((lots[0] if lots else {}).get("funpay_offer_id") or "")
+        except Exception:
+            tpl = ""
+    if not tpl:
+        return "❌ Не найден лот-шаблон для создания"
+    f = client._get_lot_fields(int(tpl))
+    f.fields["offer_id"] = "0"
+    f.title_ru = title
+    f.description_ru = desc
+    f.title_en = ""
+    f.description_en = ""
+    f.fields["fields[payment_msg][en]"] = ""
+    f.price = float(item.get("launch_price_rub") or 1)
+    f.amount = 50
+    f.active = True
+    f.fields["secrets"] = "\n".join([link] * 50)
+    f.fields["auto_delivery"] = "on"
+    f.fields["fields[payment_msg][ru]"] = PAYMENT_MSG
+    client.acc.save_lot(f)
+    # находим ID нового лота
+    new_id = ""
+    try:
+        after = client.get_my_lots()
+        for lot in after:
+            if str(lot["id"]) not in before and (lot.get("title") or "")[:20] == title[:20]:
+                new_id = str(lot["id"])
+                break
+    except Exception:
+        pass
+    if not new_id:
+        return f"⚠️ Лот «{title}» отправлен на создание, но ID не определился — проверь /lots."
+    # обновляем каталог и ссылки
+    item["funpay_offer_id"] = new_id
+    item["funpay_status"] = "выставлен"
+    item["funpay_link"] = f"https://funpay.com/lots/offer?id={new_id}"
+    catalog = load_catalog()
+    for idx, x in enumerate(catalog):
+        if str(x.get("id")) == str(item.get("id")):
+            catalog[idx] = item
+            break
+    CATALOG_FILE.write_text(json.dumps(catalog, ensure_ascii=False, indent=1), encoding="utf-8")
+    links = load_links()
+    links[new_id] = link
+    LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+    global _CATALOG, _BY_TITLE, _BY_OFFER
+    _CATALOG = _BY_TITLE = _BY_OFFER = None
+    return f"✅ Новый лот создан: {new_id}\n{title} — {f.price}₽\nhttps://funpay.com/lots/offer?id={new_id}"

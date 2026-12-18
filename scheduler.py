@@ -9,6 +9,7 @@ import time
 import config
 import db
 import delivery
+import gshop
 
 log = logging.getLogger("scheduler")
 
@@ -17,42 +18,101 @@ def _interval_seconds() -> float:
     return config.RAISE_INTERVAL_HOURS * 3600 + random.uniform(0, config.RAISE_JITTER_MINUTES * 60)
 
 
-def raise_loop(client, stop_event: threading.Event) -> None:
-    """Поднимает лот каждые ~4 часа (с небольшим разбросом)."""
-    next_raise_at = float(db.get_kv("next_raise_at") or 0)
-    if next_raise_at <= 0:
-        # Первый запуск: поднимем сразу (если FunPay разрешит), потом по интервалу
-        next_raise_at = time.time()
+def _get_groups(client) -> list[tuple[int, int, str]]:
+    """Уникальные пары (категория, подкатегория) для всех лотов продавца."""
+    groups: dict[tuple[int, int], str] = {}
+    try:
+        my_lots = client.get_my_lots()
+    except Exception as exc:
+        log.warning("Не удалось получить список лотов для подъёма: %s", exc)
+        my_lots = []
+    for lot in my_lots:
+        cid = int(lot.get("category_id") or 0)
+        sid = int(lot.get("subcategory_id") or 0)
+        if cid and sid:
+            groups[(cid, sid)] = lot.get("subcategory") or ""
+    # CPM-лот на случай, если список не получился
+    if config.CATEGORY_ID and config.SUBCATEGORY_ID:
+        groups.setdefault((int(config.CATEGORY_ID), int(config.SUBCATEGORY_ID)), "CPM")
+    return [(cid, sid, name) for (cid, sid), name in groups.items()]
 
+
+def _interval_seconds() -> float:
+    base = max(1.0, config.RAISE_INTERVAL_HOURS) * 3600
+    return base + random.uniform(0, config.RAISE_JITTER_MINUTES * 60)
+
+
+def raise_loop(client, stop_event: threading.Event) -> None:
+    """Поднимает ВСЕ лоты продавца 24/7: каждая подкатегория по своему таймеру ~4 ч."""
+    groups: list[tuple[int, int, str]] | None = None
+    last_groups_at = 0.0
     while not stop_event.is_set():
         now = time.time()
-        if now >= next_raise_at:
+        if groups is None or now - last_groups_at > 1800:
+            groups = _get_groups(client)
+            last_groups_at = now
+            log.info("Подъём лотов: групп подкатегорий %s", len(groups))
+
+        if not groups:
+            # dry-run или список недоступен — старый одиночный подъём
+            next_at = float(db.get_kv("next_raise_at") or 0)
+            if next_at <= 0:
+                next_at = now
+            if now >= next_at:
+                try:
+                    ok, wait = client.raise_lot()
+                except Exception as exc:
+                    log.exception("Ошибка подъёма лота: %s", exc)
+                    ok, wait = False, 0
+                if ok:
+                    nxt = time.time() + _interval_seconds()
+                    db.set_kv("next_raise_at", str(int(nxt)))
+                    log.info("Лот поднят. Следующий подъём через %.1f ч", (nxt - time.time()) / 3600)
+                elif wait:
+                    db.set_kv("next_raise_at", str(int(time.time() + wait + 30)))
+                else:
+                    db.set_kv("next_raise_at", str(int(time.time() + 600)))
+        else:
+            raised = 0
+            for cid, sid, name in groups:
+                if stop_event.is_set():
+                    break
+                key = f"next_raise_g:{cid}:{sid}"
+                try:
+                    next_at = float(db.get_kv(key) or 0)
+                except ValueError:
+                    next_at = 0.0
+                if next_at <= 0:
+                    next_at = time.time()  # первый запуск — поднимаем сразу
+                if time.time() < next_at:
+                    continue
+                try:
+                    ok, wait = client.raise_lots_group(cid, sid)
+                except Exception as exc:
+                    log.warning("Подъём %s/%s (%s): ошибка: %s", cid, sid, name, exc)
+                    ok, wait = False, 0
+                if ok:
+                    nxt = time.time() + _interval_seconds()
+                    db.set_kv(key, str(int(nxt)))
+                    raised += 1
+                    log.info("Поднята подкатегория %s (%s/%s), следующая через %.1f ч",
+                             name, cid, sid, (nxt - time.time()) / 3600)
+                elif wait:
+                    db.set_kv(key, str(int(time.time() + wait + 30)))
+                    log.info("Подъём %s (%s/%s): ждём %s сек", name, cid, sid, int(wait + 30))
+                else:
+                    db.set_kv(key, str(int(time.time() + 600)))
+                    log.warning("Подъём %s (%s/%s) не удался — повтор через 10 мин", name, cid, sid)
+                stop_event.wait(2.5)
+            if raised:
+                log.info("За цикл поднято подкатегорий: %s", raised)
+
+        # Заодно освежаем CPM-лот (количество/секреты)
+        if config.AUTO_UPDATE_LOT and config.LOT_ID:
             try:
-                ok, wait = client.raise_lot()
-            except Exception as exc:
-                log.exception("Ошибка подъёма лота: %s", exc)
-                ok, wait = False, 0
-
-            if ok:
-                nxt = time.time() + _interval_seconds()
-                db.set_kv("next_raise_at", str(int(nxt)))
-                next_raise_at = nxt
-                log.info(
-                    "Лот поднят. Следующий подъём примерно через %.1f ч",
-                    (nxt - time.time()) / 3600,
-                )
-            elif wait:
-                nxt = time.time() + wait + 30
-                db.set_kv("next_raise_at", str(int(nxt)))
-                next_raise_at = nxt
-                log.info("Повторю подъём через %s сек", int(wait + 30))
-            else:
-                next_raise_at = time.time() + 600
-                log.warning("Подъём не удался, попробую через 10 минут")
-
-            # Заодно освежаем лот (количество/секреты)
-            if config.AUTO_UPDATE_LOT and config.LOT_ID:
                 delivery.sync_lot(client)
+            except Exception as exc:
+                log.warning("sync_lot: %s", exc)
         stop_event.wait(config.RAISE_CHECK_INTERVAL)
 
 
@@ -80,6 +140,10 @@ def review_loop(client, stop_event: threading.Event) -> None:
                         delivery.process_review(client, order_id)
         except Exception as exc:
             log.warning("Ошибка проверки отзывов: %s", exc)
+        try:
+            gshop.process_reviews(client)
+        except Exception as exc:
+            log.warning("GufeShop: ошибка проверки отзывов: %s", exc)
         stop_event.wait(config.REVIEW_POLL_INTERVAL)
 
 
@@ -105,3 +169,29 @@ def relogin_loop(client, stop_event: threading.Event) -> None:
             client.relogin()
         except Exception as exc:
             log.warning("Не удалось обновить сессию: %s", exc)
+
+
+def gshop_loop(client, stop_event: threading.Event) -> None:
+    """GufeShop 24/7: заказы, отзывы/бонусы, автопополнение и синхронизация лотов."""
+    cycle = 0
+    while not stop_event.wait(60):
+        cycle += 1
+        try:
+            gshop.scan_orders(client, announce=True)
+        except Exception as exc:
+            log.warning("GufeShop scan: %s", exc)
+        try:
+            gshop.process_reviews(client)
+        except Exception as exc:
+            log.warning("GufeShop reviews: %s", exc)
+        if cycle % 3 == 0:
+            try:
+                msg = gshop.sync_batch(client, limit=10)
+                log.info(msg)
+            except Exception as exc:
+                log.warning("GufeShop sync: %s", exc)
+        if cycle % 10 == 0:
+            try:
+                gshop.auto_import_stock()
+            except Exception as exc:
+                log.warning("GufeShop auto_import: %s", exc)

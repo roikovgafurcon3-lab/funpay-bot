@@ -9,3 +9,5 @@ funpay_bot.db-shm
 accounts_new.txt
 bonus.txt
 *.log
+lots_live.json
+lots_fields.json

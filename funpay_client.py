@@ -37,6 +37,7 @@ class NewOrderEvent:
     price: float
     status: str = ""
     date: str = ""
+    title: str = ""
 
 
 class FunPayClient:
@@ -265,6 +266,89 @@ class FunPayClient:
         fields = self._get_lot_fields(config.LOT_ID)
         return [x.strip() for x in (fields.fields.get("secrets") or "").splitlines() if x.strip()]
 
+    # --- все лоты продавца / мультилот ---
+
+    def get_my_lots(self) -> list[dict]:
+        """Все лоты продавца: id, title, price, subcategory id/name, category id."""
+        user = self.acc.get_user(self.acc.id)
+        out = []
+        for lot in user.get_lots():
+            sub = lot.subcategory
+            cat = getattr(sub, "category", None)
+            out.append({
+                "id": str(lot.id),
+                "title": lot.title or "",
+                "price": float(lot.price or 0),
+                "subcategory": getattr(sub, "name", "") or "",
+                "subcategory_id": int(getattr(sub, "id", 0) or 0),
+                "category_id": int(getattr(cat, "id", 0) or 0) if cat is not None else 0,
+            })
+        return out
+
+    def get_lot_dict(self, lot_id: int | str) -> dict:
+        """Поля лота в виде простого словаря (title/description/secrets/auto/amount/price/active)."""
+        f = self._get_lot_fields(int(lot_id))
+        fl = f.fields
+        return {
+            "id": str(lot_id),
+            "title": f.title_ru or "",
+            "title_en": f.title_en or "",
+            "description": f.description_ru or "",
+            "description_en": f.description_en or "",
+            "price": float(f.price or 0),
+            "amount": int(f.amount or 0),
+            "active": bool(f.active),
+            "auto_delivery": fl.get("auto_delivery") == "on",
+            "secrets": [x.strip() for x in (fl.get("secrets") or "").splitlines() if x.strip()],
+            "payment_msg": fl.get("fields[payment_msg][ru]") or "",
+            "raw": f,
+        }
+
+    def save_lot_dict(self, lot_id: int | str, *, title: str | None = None,
+                      description: str | None = None, price: float | None = None,
+                      amount: int | None = None, active: bool | None = None,
+                      secrets: list[str] | None = None, auto_delivery: bool | None = None,
+                      payment_msg: str | None = None, title_en: str | None = None,
+                      description_en: str | None = None) -> bool:
+        f = self._get_lot_fields(int(lot_id))
+        if title is not None:
+            f.title_ru = title
+        if description is not None:
+            f.description_ru = description
+        if title_en is not None:
+            f.title_en = title_en
+        if description_en is not None:
+            f.description_en = description_en
+        if price is not None:
+            f.price = float(price)
+        if amount is not None:
+            f.amount = int(amount)
+        if active is not None:
+            f.active = bool(active)
+        if secrets is not None:
+            f.fields["secrets"] = "\n".join(secrets)
+            f.fields["auto_delivery"] = "on" if secrets else ""
+        if auto_delivery is not None:
+            f.fields["auto_delivery"] = "on" if auto_delivery else ""
+        if payment_msg is not None:
+            f.fields["fields[payment_msg][ru]"] = payment_msg
+        self.acc.save_lot(f)
+        return True
+
+    def raise_lots_group(self, category_id: int, subcategory_id: int) -> tuple[bool, int]:
+        """Поднимает лоты одной подкатегории указанной категории."""
+        try:
+            self.acc.raise_lots(int(category_id), subcategories=[int(subcategory_id)])
+            return True, 0
+        except exceptions.RaiseError as exc:
+            wait = getattr(exc, "wait_time", None) or 0
+            msg = getattr(exc, "message", None) or str(exc)
+            if wait:
+                log.info("Подъём %s/%s: ждём %s сек (%s)", category_id, subcategory_id, wait, msg)
+                return False, int(wait)
+            log.warning("Подъём %s/%s не удался: %s", category_id, subcategory_id, msg)
+            return False, 0
+
     # --- сообщения ---
 
     def _send_message(self, chat_id, text: str) -> bool:
@@ -354,6 +438,7 @@ class FunPayClient:
                     price=float(o.price or 0),
                     status=getattr(o.status, "name", str(o.status)),
                     date=str(raw_date),
+                    title=getattr(o, "title", None) or getattr(o, "description", None) or "",
                 )
         return list(result.values())
 
@@ -361,11 +446,15 @@ class FunPayClient:
         order = self.acc.get_order(str(order_id))
         review = getattr(order, "review", None)
         status = getattr(order.status, "name", str(order.status))
+        sub = getattr(order, "subcategory", None)
         return {
             "id": order.id,
             "buyer": order.buyer_username,
             "price": order.sum,
             "status": status,
+            "title": getattr(order, "title", None) or getattr(order, "short_description", None) or "",
+            "subcategory": getattr(sub, "name", "") if sub is not None else "",
+            "subcategory_id": getattr(sub, "id", 0) if sub is not None else 0,
             "has_review": review is not None,
             "review_stars": getattr(review, "stars", None),
             "review_text": getattr(review, "text", None),
@@ -417,6 +506,7 @@ class FunPayClient:
                     buyer=o.buyer_username,
                     amount=int(o.amount or 1),
                     price=float(o.price or 0),
+                    title=getattr(o, "title", None) or getattr(o, "short_description", None) or "",
                 )
 
 
@@ -465,6 +555,22 @@ class DryRunClient:
 
     def get_lot_secrets(self) -> list[str]:
         return []
+
+    def get_my_lots(self) -> list[dict]:
+        return []
+
+    def get_lot_dict(self, lot_id):
+        return {"id": str(lot_id), "title": "DRY", "description": "", "price": config.LOT_PRICE,
+                "amount": 50, "active": True, "auto_delivery": True, "secrets": ["dry-link"],
+                "payment_msg": "", "raw": None}
+
+    def save_lot_dict(self, lot_id, **kwargs) -> bool:
+        log.info("[DRY-RUN] save_lot_dict %s: %s", lot_id, list(kwargs.keys()))
+        return True
+
+    def raise_lots_group(self, category_id: int, subcategory_id: int) -> tuple[bool, int]:
+        log.info("[DRY-RUN] Поднимаю лоты категории %s / подкатегории %s", category_id, subcategory_id)
+        return True, 0
 
     def paid_orders(self) -> list[NewOrderEvent]:
         return []

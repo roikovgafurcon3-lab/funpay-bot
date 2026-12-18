@@ -10,6 +10,7 @@ import time
 import config
 import db
 import delivery
+import gshop
 import notifier
 import scheduler
 import tg_commands
@@ -41,6 +42,13 @@ def handle_new_order(client, ev: NewOrderEvent) -> None:
         "Новый заказ #%s | покупатель: %s | кол-во: %s | цена: %.2f₽",
         ev.order_id, ev.buyer, ev.amount, ev.price,
     )
+    # GufeShop: цифровые лоты (своя логика сообщений/бонусов, без списания аккаунтов)
+    try:
+        if gshop.handle_new_order(client, ev):
+            return
+    except Exception as exc:
+        log.exception("GufeShop: ошибка обработки заказа #%s: %s", ev.order_id, exc)
+
     notifier.send(
         f"🛒 Новый заказ #{ev.order_id}\nПокупатель: {ev.buyer}\n"
         f"Кол-во: {ev.amount}\nСумма: {ev.price:.2f}₽"
@@ -89,6 +97,14 @@ def startup(client) -> None:
             delivery.sync_lot(client)
         except Exception as exc:
             log.warning("Не удалось обновить лот при старте: %s", exc)
+    try:
+        gshop.scan_orders(client, announce=True)
+    except Exception as exc:
+        log.warning("GufeShop: сверка заказов при старте не удалась: %s", exc)
+    try:
+        gshop.auto_import_stock()
+    except Exception as exc:
+        log.warning("Автопополнение склада: %s", exc)
 
     stats = db.stats()
     log.info(
@@ -101,10 +117,12 @@ def startup(client) -> None:
         notifier.send("⚠️ Бот запущен, но склад основных аккаунтов пуст!")
     else:
         notifier.send(
-            f"✅ Бот запущен.\n"
-            f"Лот: {config.LOT_ID} ({config.LOT_PRICE:.2f}₽)\n"
+            f"✅ Бот на связи!\n"
+            f"Лот CPM: {config.LOT_ID} ({config.LOT_PRICE:.2f}₽)\n"
             f"Основных на складе: {stats['main']['free']}\n"
-            f"Бонусных на складе: {stats['bonus']['free']}"
+            f"Бонусных на складе: {stats['bonus']['free']}\n"
+            f"{gshop.stock_lines()}\n"
+            f"👑 Ты админ. /help — все команды."
         )
 
     if not config.LOT_ID:
@@ -186,6 +204,7 @@ def main() -> None:
         threading.Thread(target=scheduler.review_loop, args=(client, stop_event), name="review", daemon=True),
         threading.Thread(target=scheduler.reconcile_loop, args=(client, stop_event), name="reconcile", daemon=True),
         threading.Thread(target=scheduler.relogin_loop, args=(client, stop_event), name="relogin", daemon=True),
+        threading.Thread(target=scheduler.gshop_loop, args=(client, stop_event), name="gshop", daemon=True),
         threading.Thread(target=tg_commands.tg_loop, args=(client, stop_event), name="telegram", daemon=True),
     ]
     for t in threads:

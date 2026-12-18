@@ -206,6 +206,7 @@ def reconcile_orders(client) -> int:
                     "login": "",
                     "password": "",
                     "extra": "",
+                    "product": config.LOT_TITLE,
                 }
                 try:
                     if client.send_to_buyer(ev.buyer, _render(config.AUTO_MSG_FILE, ctx)):
@@ -282,6 +283,7 @@ def _deliver_auto(client, order_id, buyer, amount, need, already, price) -> int:
             "login": "",
             "password": "",
             "extra": "",
+            "product": config.LOT_TITLE,
         }
         if not db.get_kv(f"auto_msg_sent:{order_id}"):
             try:
@@ -392,7 +394,8 @@ def reply_to_review(client, order_id: str, info: dict | None = None) -> bool:
 
     text = _render(
         config.REVIEW_REPLY_FILE,
-        {"order_id": order_id, "buyer": info.get("buyer") or ""},
+        {"order_id": order_id, "buyer": info.get("buyer") or "",
+         "product": config.LOT_TITLE, "review_text": info.get("review_text") or ""},
     )
     try:
         ok = client.reply_review(order_id, text)
@@ -436,7 +439,9 @@ def _give_bonus(client, order_id: str, info: dict) -> bool:
 
     text = _render(
         config.BONUS_TEXT_FILE,
-        {**_buyer_text(acc), "order_id": order_id, "buyer": info.get("buyer") or ""},
+        {**_buyer_text(acc), "order_id": order_id, "buyer": info.get("buyer") or "",
+         "product": config.LOT_TITLE, "review_text": info.get("review_text") or "",
+         "review_stars": info.get("review_stars") or ""},
     )
     try:
         ok = client.send_to_buyer(info["buyer"], text)

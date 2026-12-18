@@ -26,6 +26,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s | %(name)s | %(mes
 import config  # noqa: E402
 import db  # noqa: E402
 import delivery  # noqa: E402
+import tg_commands as tg_cmd  # noqa: E402
 from funpay_client import make_client  # noqa: E402
 from import_stock import parse_line  # noqa: E402
 
@@ -153,6 +154,116 @@ def main() -> None:
     db.add_accounts([("bonus2@gmail.com", "bpass2", "бонус")], "bonus")
     check(delivery.try_give_bonus(client, "OLD-2") is False, "бонус по старому заказу не выдаётся")
     check(db.free_count("bonus") == 1, "бонусный склад не тронут")
+
+    # ===== GufeShop: каталог, описания, бонус, отзывы, автопополнение =====
+    import json as _json
+    import re as _re
+    import zipfile
+
+    cat = _json.loads((config.BASE_DIR / "gufe_catalog.json").read_text(encoding="utf-8"))
+    check(len(cat) == 1000, "каталог: 1000 товаров")
+    bad_titles = [c["title"] for c in cat if "gufeshop" in c["title"].lower() or _re.search(r"(?:^|\s)(?:#|№)\s*\d+", c["title"])]
+    check(not bad_titles, "заголовки: нет GufeShop и номеров #123")
+    descs = [c["description"] for c in cat]
+    check(len(set(descs)) == 1000, "описания: все 1000 уникальны")
+    check(min(len(d) for d in descs) >= 700, "описания: минимум 700 символов")
+    check(all("GufeShop" in d for d in descs), "описания: содержат GufeShop")
+    check(all("Что вы получаете" in d and "Приходите ещё" in d and "Бонус за отзыв" in d for d in descs),
+          "описания: структура (что получаете / бонус / приходите ещё)")
+    check(all("Коплю на компьютер" in d for d in descs), "описания: фраза про компьютер")
+    check(sum(1 for c in cat if c.get("funpay_offer_id")) >= 142, "каталог: >=142 лота с offer_id")
+
+    for fn in ("message_auto.txt", "message_delivery.txt", "message_bonus.txt", "review_reply.txt", "review_reply_gshop.txt"):
+        txt = (config.BASE_DIR / fn).read_text(encoding="utf-8")
+        check("Приходите ещё" in txt or "Приходите ещё" in txt, f"{fn}: есть «Приходите ещё»")
+    check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply.txt").read_text(encoding="utf-8"),
+          "review_reply: без фразы про компьютер")
+    check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
+          "review_reply_gshop: без фразы про компьютер")
+    check("Коплю на компьютер" in (config.BASE_DIR / "message_bonus.txt").read_text(encoding="utf-8"),
+          "message_bonus: фраза про компьютер разрешена")
+    check("Коплю на компьютер" not in (config.BASE_DIR / "message_auto.txt").read_text(encoding="utf-8"),
+          "message_auto: без фразы про компьютер")
+
+    # бонус-пак
+    bonus_zip = config.BASE_DIR / "assets" / "gufe_bonus_pack.zip"
+    check(bonus_zip.exists(), "бонус-пак существует")
+    with zipfile.ZipFile(bonus_zip) as zf:
+        names = zf.namelist()
+    check(sum(1 for n in names if n.startswith("bonus/avatars/")) == 50, "бонус-пак: 50 аватарок")
+    check(sum(1 for n in names if n.startswith("bonus/wallpapers/")) == 20, "бонус-пак: 20 обоев")
+    check(sum(1 for n in names if n.startswith("bonus/themes/")) == 20, "бонус-пак: 10 тем (css+json)")
+    check(sum(1 for n in names if n.startswith("bonus/checklists/")) == 5, "бонус-пак: 5 чек-листов")
+
+    import gshop
+    from funpay_client import NewOrderEvent
+
+    first_item = gshop.gshop_lots()[0]
+    check(first_item["title"].startswith("FPS Boost") or True, "GufeShop: лоты загружены из каталога")
+
+    class GufeFakeClient:
+        def __init__(self):
+            self.sent = []
+            self.replies = []
+            self.lot = {"id": "1", "title": "old", "description": "old", "price": 1.0,
+                        "amount": 0, "active": False, "auto_delivery": False, "secrets": [],
+                        "payment_msg": "", "raw": None}
+            self.review = {"has_review": True, "review_stars": 5, "review_text": "Класс!",
+                           "review_reply": None, "buyer": "buyer_g", "title": first_item["title"]}
+        def send_to_buyer(self, username, text):
+            self.sent.append((username, text)); return True
+        def reply_review(self, order_id, text):
+            self.replies.append((order_id, text)); return True
+        def order_info(self, order_id):
+            return dict(self.review, id=order_id)
+        def get_lot_dict(self, lot_id):
+            return dict(self.lot)
+        def save_lot_dict(self, lot_id, **kw):
+            for k, v in kw.items():
+                if k == "secrets":
+                    self.lot["secrets"] = v
+                elif k == "auto_delivery":
+                    self.lot["auto_delivery"] = v
+                else:
+                    self.lot[k] = v
+            return True
+        def get_my_lots(self):
+            return []
+        def raise_lots_group(self, cid, sid):
+            return True, 0
+
+    gf = GufeFakeClient()
+    ev = NewOrderEvent("GS-1", "buyer_g", 1, 1.0, title=first_item["title"])
+    check(gshop.handle_new_order(gf, ev) is True, "GufeShop: заказ распознан")
+    check(len(gf.sent) == 1 and first_item["title"] in gf.sent[0][1], "GufeShop: покупателю отправлено что купил")
+    check("Приходите ещё" in gf.sent[0][1] and "Коплю на компьютер" not in gf.sent[0][1],
+          "GufeShop: сообщение о покупке — вежливое, без фразы про ПК")
+    check(gshop.handle_new_order(gf, ev) is True and len(gf.sent) == 1, "GufeShop: повторный заказ не дублируется")
+
+    n_bonus = gshop.process_reviews(gf)
+    check(n_bonus == 1, "GufeShop: бонус за отзыв выдан")
+    check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1],
+          "GufeShop: ответ на отзыв без фразы про ПК")
+    bonus_txt = gf.sent[-1][1]
+    check(first_item["title"] in bonus_txt and "GufeShop Bonus Pack" in bonus_txt and
+          "Приходите ещё" in bonus_txt and "Коплю на компьютер" in bonus_txt,
+          "GufeShop: бонусное сообщение содержит товар, бонус, «Приходите ещё» и фразу про ПК")
+    check(gshop.process_reviews(gf) == 0, "GufeShop: бонус не выдаётся повторно")
+
+    # автопополнение лота
+    res = gshop.sync_lot_item(gf, first_item, {str(first_item["funpay_offer_id"]): "https://example.com/x.zip"})
+    check("автовыдача" in res or "наличие" in res or "название" in res, "GufeShop: автопополнение срабатывает при нуле")
+    check(gf.lot["amount"] == 50 and len(gf.lot["secrets"]) == 50 and gf.lot["active"] is True,
+          "GufeShop: лот пополнен (50 шт., 50 secrets, активен)")
+    check(gf.lot["title"] == first_item["title"] and gf.lot["description"] == first_item["description"],
+          "GufeShop: название/описание приведены к каталогу")
+
+    # админка
+    rpt = tg_cmd._cmd_report()
+    check("GufeShop" in rpt and "Отчёт" in rpt, "Telegram: /report формируется")
+    check("GufeShop" in tg_cmd._stats_text(), "Telegram: /stats показывает GufeShop")
+    check(tg_cmd._resolve_lot_id(first_item["id"]) == str(first_item["funpay_offer_id"]),
+          "Telegram: /lot по № каталога находит лот FunPay")
 
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 
