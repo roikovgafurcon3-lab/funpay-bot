@@ -49,6 +49,8 @@ class FunPayClient:
                 "  pip install --break-system-packages FunPayAPI\n"
                 f"Ошибка импорта: {FUNPAY_IMPORT_ERROR}"
             )
+        self.email = getattr(config, "FUNPAY_EMAIL", "")
+        self.password = getattr(config, "FUNPAY_PASSWORD", "")
         self.acc = Account(
             golden_key=config.GOLDEN_KEY,
             user_agent=config.USER_AGENT,
@@ -83,8 +85,55 @@ class FunPayClient:
 
     # --- сессия ---
 
+    def _login_with_credentials(self) -> bool:
+        """Полный вход через email/password + Turnstile (если нужно). Возвращает True если успешно."""
+        if not self.email or not self.password:
+            return False
+        try:
+            log.info("Пытаюсь войти через email/password...")
+            # 1. Получаем страницу логина для csrf_token
+            resp = self.session.get("https://funpay.com/account/login", timeout=config.REQUEST_TIMEOUT)
+            if resp.status_code != 200:
+                return False
+            soup = BeautifulSoup(resp.text, "html.parser")
+            csrf_input = soup.find("input", {"name": "csrf_token"})
+            csrf = csrf_input["value"] if csrf_input else ""
+            # 2. Пытаемся войти (Turnstile может не требоваться если golden_key валиден)
+            payload = {
+                "csrf_token": csrf,
+                "login": self.email,
+                "password": self.password,
+            }
+            # Turnstile токен — если есть cloudflare challenge, придётся решать отдельно
+            # но обычно при валидном golden_key он не нужен
+            resp = self.session.post(
+                "https://funpay.com/account/login",
+                data=payload,
+                headers={"x-requested-with": "XMLHttpRequest", "content-type": "application/x-www-form-urlencoded"},
+                timeout=config.REQUEST_TIMEOUT,
+                allow_redirects=True,
+            )
+            # 3. Проверяем успех — обновляем аккаунт
+            self.acc.get(update_phpsessid=False)
+            phpsessid = self.session.cookies.get("PHPSESSID")
+            if phpsessid:
+                self.acc.phpsessid = phpsessid
+            self.acc.runner = None
+            username = getattr(self.acc, "username", None)
+            if username:
+                log.info("Вход через email/password успешен (%s)", username)
+                return True
+        except Exception as exc:
+            log.warning("Вход через email/password не удался: %s", exc)
+        return False
+
     def connect(self) -> None:
-        self.acc.get()
+        try:
+            self.acc.get()
+        except exceptions.UnauthorizedError:
+            log.warning("Golden key недействителен, пробую войти по email/password...")
+            if not self._login_with_credentials():
+                raise
         self.acc.runner = None
         self.connected = True
         username = getattr(self.acc, "username", None) or "аккаунт"
@@ -94,7 +143,12 @@ class FunPayClient:
         # PHPSESSID хранится в нашей общей сессии, а не в response.cookies (из-за этого
         # прежний вызов acc.get(update_phpsessid=True) падал с KeyError: 'PHPSESSID').
         self.session.cookies.pop("PHPSESSID", None)
-        self.acc.get(update_phpsessid=False)
+        try:
+            self.acc.get(update_phpsessid=False)
+        except exceptions.UnauthorizedError:
+            log.warning("Сессия истекла, пробую перевойти по email/password...")
+            if not self._login_with_credentials():
+                raise
         phpsessid = self.session.cookies.get("PHPSESSID")
         if phpsessid:
             self.acc.phpsessid = phpsessid

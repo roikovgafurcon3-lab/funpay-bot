@@ -48,12 +48,31 @@ def handle_new_order(client, ev: NewOrderEvent) -> None:
     if db.delivered_count(ev.order_id) >= ev.amount:
         log.info("Заказ #%s уже выдан ранее — пропускаю", ev.order_id)
         return
+    # Заказ существовал до первого запуска бота (старая история) — не выдаём повторно
+    row = db.get_order_row(ev.order_id)
+    baseline = db.review_baseline_at()
+    if row is not None and baseline > 0 and int(row.get("created_at") or 0) < baseline:
+        log.info("Заказ #%s из старой истории — пропускаю", ev.order_id)
+        return
 
     delivery.deliver_order(client, ev.order_id, ev.buyer, ev.amount, ev.price)
 
 
 def startup(client) -> None:
     """Проверки и догоняющая выдача при старте."""
+    # Первый запуск: все заказы, существовавшие до нас, считаем старыми.
+    # Иначе сверка/отзывы примут историю за новые заказы и повторно раздадут аккаунты.
+    if not db.get_kv("orders_initialized"):
+        if config.DELIVERY_MODE == "funpay_auto" and config.LOT_ID:
+            try:
+                for ev in client.recent_orders():
+                    db.mark_order_processed(ev.order_id, ev.buyer, ev.amount, ev.price, ev.amount)
+                    db.set_kv(f"bonus_blocked:{ev.order_id}", "1")
+            except Exception as exc:
+                log.warning("Не удалось зафиксировать старые заказы: %s", exc)
+        db.set_kv("orders_initialized", "1")
+        log.info("Первый запуск: старые заказы зафиксированы, повторная выдача отключена")
+
     # В режиме funpay_auto подхватываем аккаунты, которые уже лежат в лоте,
     # и сверяем пропущенные заказы (оплаченные / с отзывами)
     if config.DELIVERY_MODE == "funpay_auto" and config.LOT_ID:
@@ -113,15 +132,55 @@ def startup(client) -> None:
             log.warning("Не удалось проверить оплаченные заказы при старте: %s", exc)
 
 
+def connect_with_retry(client, stop_event: threading.Event, first_delay: int = 5, max_delay: int = 300) -> bool:
+    """Входит на FunPay и никогда не завершает бота из-за ошибки входа.
+
+    При неверном/просроченном ключе, сетевой ошибке или капче — пишет в лог,
+    уведомляет админа (не чаще раза в 10 минут) и повторяет с нарастающей паузой.
+    """
+    delay = first_delay
+    attempt = 0
+    while not stop_event.is_set():
+        attempt += 1
+        try:
+            client.connect()
+            if attempt > 1:
+                log.info("Вход на FunPay восстановлен (попытка %s)", attempt)
+            return True
+        except KeyboardInterrupt:
+            raise
+        except Exception as exc:
+            log.error("Не удалось войти на FunPay (попытка %s): %s", attempt, exc)
+            try:
+                last = float(db.get_kv("last_login_alert") or 0)
+                if time.time() - last >= 600:
+                    db.set_kv("last_login_alert", str(int(time.time())))
+                    notifier.send(
+                        f"⚠️ Не удалось войти на FunPay: {str(exc)[:200]}\n"
+                        f"Бот продолжает попытки входа каждые ~{delay} сек."
+                    )
+            except Exception:
+                pass
+            stop_event.wait(delay)
+            delay = min(delay * 2, max_delay)
+    return False
+
+
 def main() -> None:
     setup_logging()
     log.info("=== Запуск FunPay-бота (dry-run=%s) ===", config.DRY_RUN)
     db.init_db()
     client = make_client()
-    client.connect()
-    startup(client)
 
     stop_event = threading.Event()
+    # Бесконечно пытаемся войти — при проблемах со входом бот не выключается
+    if not connect_with_retry(client, stop_event):
+        return
+    try:
+        startup(client)
+    except Exception as exc:
+        log.exception("Ошибка при старте (продолжаю работу): %s", exc)
+
     threads = [
         threading.Thread(target=scheduler.raise_loop, args=(client, stop_event), name="raise", daemon=True),
         threading.Thread(target=scheduler.review_loop, args=(client, stop_event), name="review", daemon=True),
@@ -141,14 +200,13 @@ def main() -> None:
                         handle_new_order(client, ev)
                     except Exception as exc:
                         log.exception("Ошибка обработки заказа #%s: %s", ev.order_id, exc)
+            except KeyboardInterrupt:
+                raise
             except Exception as exc:
                 log.warning("Слушатель событий остановился: %s. Переподключаюсь...", exc)
-                time.sleep(10)
-                try:
-                    client.connect()
-                except Exception as conn_exc:
-                    log.warning("Переподключение не удалось: %s", conn_exc)
-                    time.sleep(20)
+                stop_event.wait(5)
+                # При истёкшей сессии/ошибке входа просто бесконечно переподключаемся
+                connect_with_retry(client, stop_event)
     except KeyboardInterrupt:
         log.info("Остановка по Ctrl+C...")
     finally:

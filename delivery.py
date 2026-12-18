@@ -98,15 +98,19 @@ def deliver_order(client, order_id: str, buyer: str, amount: int, price: float) 
     order_id = str(order_id)
     amount = max(1, int(amount or 1))
     with _delivery_lock:
-        already = db.delivered_count(order_id)
-        need = amount - already
+        # Атомарный резерв: заказ резервируется один раз, повторный вызов вернёт 0
+        need = db.try_claim_delivery(order_id, amount)
         if need <= 0:
-            log.info("Заказ #%s уже выдан (%s/%s), пропускаю", order_id, already, amount)
+            log.info("Заказ #%s уже выдан, пропускаю", order_id)
             return 0
-
-        if config.DELIVERY_MODE == "funpay_auto":
-            return _deliver_auto(client, order_id, buyer, amount, need, already, price)
-        return _deliver_chat(client, order_id, buyer, amount, need, already, price)
+        already = amount - need
+        try:
+            if config.DELIVERY_MODE == "funpay_auto":
+                return _deliver_auto(client, order_id, buyer, amount, need, already, price)
+            return _deliver_chat(client, order_id, buyer, amount, need, already, price)
+        except Exception:
+            db.release_delivery(order_id, need)
+            raise
 
 
 def reconcile_orders(client) -> int:
@@ -115,7 +119,7 @@ def reconcile_orders(client) -> int:
     Подхватывает оплаченные заказы, которые бот пропустил (пока не работал,
     потерял событие, переподключился), отмечает проданные аккаунты и шлёт
     инструкцию покупателю. Старые заказы до этой базы просто учитываются,
-    без списания аккаунтов со склада.
+    без списания аккаунтов со склада и без сообщений покупателю.
     """
     if config.DELIVERY_MODE != "funpay_auto" or not config.LOT_ID:
         return 0
@@ -127,6 +131,18 @@ def reconcile_orders(client) -> int:
             log.warning("Сверка заказов: не удалось получить данные FunPay: %s", exc)
             return 0
 
+        # Первый запуск с новой базой: запоминаем все текущие заказы как старые
+        if not db.get_kv("orders_initialized"):
+            for ev in orders:
+                if db.get_order_row(ev.order_id) is None:
+                    db.mark_order_processed(ev.order_id, ev.buyer, ev.amount, ev.price, ev.amount)
+                db.set_kv(f"bonus_blocked:{ev.order_id}", "1")
+            db.set_kv("orders_initialized", "1")
+            if not db.review_baseline_at():
+                db.set_review_baseline()
+            log.info("Сверка: первый запуск, зафиксировано старых заказов: %s", len(orders))
+            return 0
+
         oldest_added = db.oldest_main_added_at()
         missing = {
             a["id"]: a
@@ -135,8 +151,6 @@ def reconcile_orders(client) -> int:
         }
 
         pending = [ev for ev in orders if db.delivered_count(ev.order_id) < ev.amount]
-        if not pending:
-            return 0
         pending.sort(key=lambda e: (getattr(e, "date", "") or ""), reverse=True)
 
         recovered = []
@@ -150,45 +164,42 @@ def reconcile_orders(client) -> int:
             is_recent = epoch is None or oldest_added <= 0 or epoch >= oldest_added
             status = (getattr(ev, "status", "") or "").upper()
 
-            if not is_recent and status == "CLOSED":
-                # Старый закрытый заказ: учитываем только если оставлен отзыв
-                try:
-                    info = client.order_info(ev.order_id)
-                except Exception as exc:
-                    log.warning("Сверка: не удалось прочитать заказ #%s: %s", ev.order_id, exc)
-                    continue
-                if not info.get("has_review"):
-                    continue
+            if not is_recent:
+                # Старый заказ (до текущей базы): учитываем, но склад и покупателя не трогаем
+                db.mark_order_processed(ev.order_id, ev.buyer, ev.amount, ev.price, ev.amount)
+                db.set_kv(f"bonus_blocked:{ev.order_id}", "1")
+                continue
 
+            # Зарезервировать остаток выдачи (0 — уже обработано другим потоком/запуском)
+            claim = db.try_claim_delivery(ev.order_id, ev.amount)
+            if claim <= 0:
+                continue
             matched = 0
             for acc_id in list(missing.keys()):
-                if matched >= need:
+                if matched >= claim:
                     break
                 if db.mark_account_sold(acc_id, ev.order_id):
                     missing.pop(acc_id, None)
                     matched += 1
 
             taken = 0
-            if is_recent and matched < need:
-                for _ in range(need - matched):
+            if matched < claim:
+                for _ in range(claim - matched):
                     acc = db.take_account(ev.order_id, kind="main")
                     if acc is None:
                         break
                     taken += 1
 
             stock_marked = matched + taken
-            # Старые заказы (до текущей базы) просто учитываем, склад не трогаем
-            record_now = stock_marked if (is_recent or stock_marked) else need
-            if record_now <= 0:
+            if stock_marked < claim:
+                db.release_delivery(ev.order_id, claim - stock_marked)
+            if stock_marked <= 0:
                 continue
+            changed = True
+            recovered.append((ev, stock_marked, stock_marked))
 
-            db.record_delivery(ev.order_id, ev.buyer, ev.amount, ev.price, record_now)
-            if stock_marked:
-                changed = True
-            recovered.append((ev, record_now, stock_marked))
-
-            # Инструкцию отправляем по оплаченным заказам, которые бот ещё не обрабатывал
-            if status == "PAID" and already == 0:
+            # Инструкцию отправляем только по свежему оплаченному заказу, который ещё не обрабатывали
+            if status == "PAID" and already == 0 and not db.get_kv(f"auto_msg_sent:{ev.order_id}"):
                 ctx = {
                     "order_id": ev.order_id,
                     "buyer": ev.buyer,
@@ -197,9 +208,23 @@ def reconcile_orders(client) -> int:
                     "extra": "",
                 }
                 try:
-                    client.send_to_buyer(ev.buyer, _render(config.AUTO_MSG_FILE, ctx))
+                    if client.send_to_buyer(ev.buyer, _render(config.AUTO_MSG_FILE, ctx)):
+                        db.set_kv(f"auto_msg_sent:{ev.order_id}", "1")
                 except Exception as exc:
                     log.warning("Сверка: не удалось отправить инструкцию %s: %s", ev.buyer, exc)
+
+        # Аккаунты, которые пропали из лота FunPay, но не привязались к заказу
+        # (возврат, ручное удаление, сбой): НЕ возвращаем их в лот, иначе будет повторная выдача.
+        # Только если лот реально непустой (иначе возможен сбой чтения секретов).
+        if lot_secrets:
+            for acc_id in list(missing.keys()):
+                if db.mark_account_sold(acc_id, "LOT_MISSING"):
+                    missing.pop(acc_id, None)
+                    changed = True
+                    log.warning(
+                        "Сверка: аккаунт id=%s пропал из лота без заказа — помечен проданным (не вернём в лот)",
+                        acc_id,
+                    )
 
         if recovered:
             log.info(
@@ -247,8 +272,10 @@ def _deliver_auto(client, order_id, buyer, amount, need, already, price) -> int:
             break
         sent += 1
 
+    if sent < need:
+        db.release_delivery(order_id, need - sent)
+
     if sent:
-        db.record_delivery(order_id, buyer, amount, price, sent)
         ctx = {
             "order_id": order_id,
             "buyer": buyer,
@@ -256,10 +283,12 @@ def _deliver_auto(client, order_id, buyer, amount, need, already, price) -> int:
             "password": "",
             "extra": "",
         }
-        try:
-            client.send_to_buyer(buyer, _render(config.AUTO_MSG_FILE, ctx))
-        except Exception as exc:
-            log.warning("Не удалось отправить инструкцию покупателю %s: %s", buyer, exc)
+        if not db.get_kv(f"auto_msg_sent:{order_id}"):
+            try:
+                if client.send_to_buyer(buyer, _render(config.AUTO_MSG_FILE, ctx)):
+                    db.set_kv(f"auto_msg_sent:{order_id}", "1")
+            except Exception as exc:
+                log.warning("Не удалось отправить инструкцию покупателю %s: %s", buyer, exc)
 
     free_left = db.free_count("main")
     if sent < need:
@@ -306,8 +335,8 @@ def _deliver_chat(client, order_id, buyer, amount, need, already, price) -> int:
             break
         sent += 1
 
-    if sent:
-        db.record_delivery(order_id, buyer, amount, price, sent)
+    if sent < need:
+        db.release_delivery(order_id, need - sent)
 
     free_left = db.free_count("main")
     if sent < need:
@@ -382,13 +411,23 @@ def reply_to_review(client, order_id: str, info: dict | None = None) -> bool:
 
 def _give_bonus(client, order_id: str, info: dict) -> bool:
     """Выдаёт бонусный аккаунт в чат, если отзыв подходит под условия."""
+    order_id = str(order_id)
     stars = info.get("review_stars") or 0
     if config.BONUS_MIN_STARS and stars < config.BONUS_MIN_STARS:
         log.info("Заказ #%s: отзыв на %s★, бонус только от %s★", order_id, stars, config.BONUS_MIN_STARS)
         return False
 
+    # Бонус только один раз на заказ и только за заказ, созданный после запуска
+    if not _order_is_bonus_eligible(order_id):
+        log.info("Заказ #%s: старый заказ (до запуска) — бонус не выдаём", order_id)
+        return False
+    if not db.try_mark_bonus_given(order_id):
+        log.info("Заказ #%s: бонус уже выдавался, пропускаю", order_id)
+        return False
+
     acc = db.take_account(order_id, kind="bonus")
     if acc is None:
+        db.unmark_bonus_given(order_id)
         log.error("Заказ #%s: есть отзыв, но на складе НЕТ бонусных аккаунтов", order_id)
         notifier.send(
             f"⚠️ Заказ #{order_id} ({info.get('buyer')}): отзыв есть, но закончились БОНУСНЫЕ аккаунты!"
@@ -407,6 +446,7 @@ def _give_bonus(client, order_id: str, info: dict) -> bool:
 
     if not ok:
         db.return_account(acc["id"])
+        db.unmark_bonus_given(order_id)
         return False
 
     db.mark_bonus_given(order_id, acc["id"])
@@ -415,14 +455,36 @@ def _give_bonus(client, order_id: str, info: dict) -> bool:
     return True
 
 
+def _order_is_bonus_eligible(order_id: str) -> bool:
+    """Бонус положен только за заказ, созданный после запуска (baseline)."""
+    order_id = str(order_id)
+    if db.get_kv(f"bonus_blocked:{order_id}"):
+        return False
+    row = db.get_order_row(order_id)
+    if row is None:
+        return False
+    baseline = db.review_baseline_at()
+    if baseline <= 0:
+        baseline = db.set_review_baseline()
+        return False
+    return int(row.get("created_at") or 0) >= baseline
+
+
 def process_review(client, order_id: str) -> None:
     """Реакция на отзыв: «Ответ продавца» + бонусный аккаунт в чат."""
     order_id = str(order_id)
     row = db.get_order_row(order_id)
     if row is None or not row["delivered"]:
         return
+    if db.get_kv(f"bonus_blocked:{order_id}") and db.get_kv(f"review_reply:{order_id}"):
+        return
     need_reply = config.REVIEW_REPLY_ENABLED and not db.get_kv(f"review_reply:{order_id}")
-    need_bonus = config.BONUS_ENABLED and not row["bonus_given"]
+    need_bonus = (
+        config.BONUS_ENABLED
+        and not row["bonus_given"]
+        and not db.get_kv(f"bonus_blocked:{order_id}")
+        and _order_is_bonus_eligible(order_id)
+    )
     if not (need_reply or need_bonus):
         return
 
@@ -445,6 +507,8 @@ def try_give_bonus(client, order_id: str) -> bool:
     order_id = str(order_id)
     row = db.get_order_row(order_id)
     if row is None or not row["delivered"] or row["bonus_given"]:
+        return False
+    if db.get_kv(f"bonus_blocked:{order_id}"):
         return False
     if not config.BONUS_ENABLED:
         process_review(client, order_id)

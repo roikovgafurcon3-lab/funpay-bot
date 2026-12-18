@@ -241,6 +241,67 @@ def record_delivery(order_id: str, buyer: str, amount: int, price: float, delive
             conn.close()
 
 
+def try_claim_delivery(order_id: str, amount: int) -> int:
+    """Атомарно резервирует остаток выдачи по заказу.
+
+    Возвращает, сколько аккаунтов ещё можно выдать (0 — заказ уже выдан).
+    Резерв сразу записывается в orders.delivered, поэтому даже два потока
+    или два запуска не выдадут по заказу больше, чем оплачено.
+    """
+    amount = max(1, int(amount or 1))
+    order_id = str(order_id)
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT delivered, amount FROM orders WHERE order_id = ?", (order_id,)
+            ).fetchone()
+            if row is None:
+                need = amount
+                conn.execute(
+                    "INSERT INTO orders(order_id, amount, delivered, status, created_at, delivered_at) "
+                    "VALUES (?, ?, ?, 'delivering', ?, ?)",
+                    (order_id, amount, need, int(time.time()), int(time.time())),
+                )
+            else:
+                already = int(row["delivered"] or 0)
+                need = amount - already
+                if need <= 0:
+                    conn.execute("ROLLBACK")
+                    return 0
+                conn.execute(
+                    "UPDATE orders SET amount = ?, delivered = ?, delivered_at = ? WHERE order_id = ?",
+                    (amount, already + need, int(time.time()), order_id),
+                )
+            conn.execute("COMMIT")
+            return need
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def release_delivery(order_id: str, count: int) -> None:
+    """Возвращает резерв, если аккаунты не удалось выдать/отправить."""
+    count = int(count or 0)
+    if count <= 0:
+        return
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE orders SET delivered = MAX(delivered - ?, 0), status = 'pending' WHERE order_id = ?",
+                (count, str(order_id)),
+            )
+        finally:
+            conn.close()
+
+
 def mark_bonus_given(order_id: str, account_id: int) -> None:
     with _lock:
         conn = _connect()
@@ -248,6 +309,53 @@ def mark_bonus_given(order_id: str, account_id: int) -> None:
             conn.execute(
                 "UPDATE orders SET bonus_given = 1, bonus_order_id = ? WHERE order_id = ?",
                 (str(account_id), str(order_id)),
+            )
+        finally:
+            conn.close()
+
+
+def mark_order_processed(order_id: str, buyer: str, amount: int, price: float, delivered: int = 0) -> None:
+    """Заводит заказ в базу без выдачи (старый/уже обработанный) — чтобы больше его не трогать."""
+    now = int(time.time())
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT INTO orders(order_id, buyer, amount, price, delivered, status, created_at, delivered_at) "
+                "VALUES (?, ?, ?, ?, ?, 'delivered', ?, ?) "
+                "ON CONFLICT(order_id) DO UPDATE SET "
+                "  buyer = excluded.buyer, "
+                "  amount = excluded.amount, "
+                "  price = excluded.price, "
+                "  delivered = MAX(orders.delivered, excluded.delivered)",
+                (str(order_id), buyer, int(amount), float(price), int(delivered), now, now),
+            )
+        finally:
+            conn.close()
+
+
+def try_mark_bonus_given(order_id: str) -> bool:
+    """Атомарно резервирует бонус за отзыв. True — бонус ещё не выдавался."""
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute(
+                "UPDATE orders SET bonus_given = 1 WHERE order_id = ? AND bonus_given = 0",
+                (str(order_id),),
+            )
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def unmark_bonus_given(order_id: str) -> None:
+    """Снимает резерв бонуса, если отправить его не удалось."""
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE orders SET bonus_given = 0 WHERE order_id = ?",
+                (str(order_id),),
             )
         finally:
             conn.close()
@@ -263,6 +371,17 @@ def delivered_orders_without_bonus() -> list[str]:
             return [r["order_id"] for r in rows]
         finally:
             conn.close()
+
+
+def set_review_baseline(now: int | None = None) -> int:
+    """Запоминает время запуска: отзывы/бонусы по старым заказам не трогаем."""
+    value = int(now if now is not None else time.time())
+    set_kv("review_baseline_at", str(value))
+    return value
+
+
+def review_baseline_at() -> int:
+    return int(get_kv("review_baseline_at") or 0)
 
 
 def delivered_orders(limit: int = 500) -> list[str]:

@@ -55,6 +55,8 @@ def _b(name: str, default: bool) -> bool:
 
 # ===== FunPay =====
 GOLDEN_KEY = _s("FUNPAY_GOLDEN_KEY")
+FUNPAY_EMAIL = _s("FUNPAY_EMAIL")
+FUNPAY_PASSWORD = _s("FUNPAY_PASSWORD")
 USER_AGENT = _s(
     "FUNPAY_USER_AGENT",
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

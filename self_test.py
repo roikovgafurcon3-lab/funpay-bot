@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from pathlib import Path
 
 _tmp = Path(tempfile.mkdtemp(prefix="funpay_bot_test_"))
@@ -37,6 +38,8 @@ def check(cond: bool, msg: str) -> None:
 
 def main() -> None:
     db.init_db()
+    db.set_kv("orders_initialized", "1")
+    db.set_review_baseline()
     added = db.add_accounts([("acc1@gmail.com", "pass1", ""), ("acc2@gmail.com", "pass2", "")], "main")
     added += db.add_accounts([("bonus1@gmail.com", "bpass1", "бонус")], "bonus")
     check(added == 3, "склад заполнен (2 основных + 1 бонусный)")
@@ -92,6 +95,64 @@ def main() -> None:
     check(ok is True, "подъём лота (эмуляция) проходит")
     client.update_lot(1)
     check(True, "обновление лота (эмуляция) проходит")
+
+    # --- сверка: старые заказы не списывают склад и не шлют сообщения ---
+    config.DELIVERY_MODE = "funpay_auto"
+    config.LOT_ID = 85461810
+    db.add_accounts([("acc6@gmail.com", "pass6", ""), ("acc7@gmail.com", "pass7", "")], "main")
+    sent_msgs = []
+    db.set_kv("orders_initialized", "1")
+    db.set_kv("review_baseline_at", str(int(time.time()) - 3600))
+
+    class ReconcileClient:
+        def __init__(self, orders, secrets):
+            self._orders = orders
+            self._secrets = list(secrets)
+
+        def recent_orders(self):
+            return list(self._orders)
+
+        def get_lot_secrets(self):
+            return list(self._secrets)
+
+        def send_to_buyer(self, username, text):
+            sent_msgs.append((username, text))
+            return True
+
+        def update_lot(self, amount, create_from_template=False, secrets=None):
+            self._secrets = list(secrets or [])
+            return True
+
+    from funpay_client import NewOrderEvent
+
+    old_date = "2020-01-01 00:00:00"
+    old_orders = [
+        NewOrderEvent("OLD-1", "old_buyer", 2, 1.80, status="PAID", date=old_date),
+        NewOrderEvent("OLD-2", "old_buyer2", 1, 0.90, status="CLOSED", date=old_date),
+    ]
+    rc = ReconcileClient(old_orders, [])
+    before = db.free_count("main")
+    delivery.reconcile_orders(rc)
+    check(db.free_count("main") == before, "сверка: старые заказы не списывают склад")
+    check(not sent_msgs, "сверка: по старым заказам сообщения не отправляются")
+
+    # Новый заказ после baseline — списывается ровно один раз
+    fresh = NewOrderEvent(
+        "NEW-1", "new_buyer", 1, 0.90, status="PAID",
+        date=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 14400)),
+    )
+    rc2 = ReconcileClient([*old_orders, fresh], [])
+    n = delivery.reconcile_orders(rc2)
+    check(n == 1, "сверка: новый заказ учтён 1 раз")
+    check(db.free_count("main") == before - 1, "сверка: по новому заказу списан 1 аккаунт")
+    check(len(sent_msgs) == 1, "сверка: инструкция отправлена новому покупателю")
+    n2 = delivery.reconcile_orders(rc2)
+    check(n2 == 0 and db.free_count("main") == before - 1, "сверка: повторный запуск ничего не выдаёт")
+
+    # Старый заказ с отзывом не получает бонус
+    db.add_accounts([("bonus2@gmail.com", "bpass2", "бонус")], "bonus")
+    check(delivery.try_give_bonus(client, "OLD-2") is False, "бонус по старому заказу не выдаётся")
+    check(db.free_count("bonus") == 1, "бонусный склад не тронут")
 
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 
