@@ -263,16 +263,26 @@ class FunPayClient:
         if not source_id:
             raise RuntimeError("Задайте LOT_ID (или TEMPLATE_LOT_ID) в .env")
         fields = self._get_lot_fields(source_id)
+        try:
+            cfg_price = float(config.LOT_PRICE)
+        except Exception:
+            cfg_price = 0.45
         if create_from_template:
             fields.fields["offer_id"] = "0"
-        desc = config.lot_description()
-        fields.title_ru = config.LOT_TITLE
-        fields.description_ru = desc
-        if config.LOT_TITLE_EN:
-            fields.title_en = config.LOT_TITLE_EN
-        if config.LOT_DESC_EN_FILE:
-            fields.description_en = config.lot_description_en()
-        fields.price = config.LOT_PRICE
+            desc = config.lot_description()
+            fields.title_ru = config.LOT_TITLE
+            fields.description_ru = desc
+            if config.LOT_TITLE_EN:
+                fields.title_en = config.LOT_TITLE_EN
+            if config.LOT_DESC_EN_FILE:
+                fields.description_en = config.lot_description_en()
+            fields.price = cfg_price
+        else:
+            # НЕ ТРОГАЕМ то, что владелец поменял в лоте руками (название/описание/цену).
+            # Меняем только наличие, секреты автовыдачи и активность.
+            cur_price = float(fields.price or 0)
+            if cur_price <= 0:
+                fields.price = cfg_price
         fields.amount = amount
         fields.active = True
         if secrets is not None:
