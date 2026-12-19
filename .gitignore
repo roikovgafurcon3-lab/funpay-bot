@@ -11,3 +11,4 @@ bonus.txt
 *.log
 lots_live.json
 lots_fields.json
+telegraph_token.json

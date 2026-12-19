@@ -15,9 +15,33 @@ from datetime import datetime, timedelta, timezone
 import config
 import db
 import notifier
+import gshop
 
 log = logging.getLogger("delivery")
 _delivery_lock = threading.RLock()
+
+NY_TEXT = (
+    "⁡⁡⁡🌲 Поздравляю Вас с наступающим Новым Годом! 🌲\n\n"
+    "🌟 Помогите мне осуществить мою новогоднюю мечту и набрать 500 отзывов до конца года!\n"
+    "🙏 Заранее благодарю за Ваше время и поддержку!"
+)
+
+
+def is_cpm_title(title: str) -> bool:
+    t = " ".join(str(title or "").split()).lower()
+    if not t:
+        return True  # старые события без названия — считаем CPM
+    if gshop.find_item_by_title(title) is not None:
+        return False
+    if "вся машина" in t or "car parking" in t or "cpm" in t:
+        return True
+    try:
+        lot = " ".join(str(config.LOT_TITLE).split()).lower()
+        if t == lot or t.startswith(lot[:30]):
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _order_epoch(ev) -> float | None:
@@ -97,6 +121,9 @@ def deliver_order(client, order_id: str, buyer: str, amount: int, price: float) 
     """Обрабатывает оплаченный заказ. Возвращает число выданных аккаунтов."""
     order_id = str(order_id)
     amount = max(1, int(amount or 1))
+    if db.gshop_get_order(order_id):
+        log.info("Заказ #%s относится к GufeShop — CPM-выдача не нужна", order_id)
+        return 0
     with _delivery_lock:
         # Атомарный резерв: заказ резервируется один раз, повторный вызов вернёт 0
         need = db.try_claim_delivery(order_id, amount)
@@ -125,7 +152,7 @@ def reconcile_orders(client) -> int:
         return 0
     with _delivery_lock:
         try:
-            orders = client.recent_orders()
+            orders = [ev for ev in client.recent_orders() if is_cpm_title(getattr(ev, "title", ""))]
             lot_secrets = set(client.get_lot_secrets())
         except Exception as exc:
             log.warning("Сверка заказов: не удалось получить данные FunPay: %s", exc)
@@ -478,6 +505,8 @@ def _order_is_bonus_eligible(order_id: str) -> bool:
 def process_review(client, order_id: str) -> None:
     """Реакция на отзыв: «Ответ продавца» + бонусный аккаунт в чат."""
     order_id = str(order_id)
+    if db.gshop_get_order(order_id):
+        return
     row = db.get_order_row(order_id)
     if row is None or not row["delivered"]:
         return
@@ -521,3 +550,32 @@ def try_give_bonus(client, order_id: str) -> bool:
     process_review(client, order_id)
     row = db.get_order_row(order_id)
     return bool(row and row["bonus_given"])
+
+
+def send_new_year_prompt(client, order_id: str, info: dict | None = None) -> bool:
+    """После подтверждения заказа (CLOSED) и до отзыва — шлёт новогоднее сообщение один раз."""
+    order_id = str(order_id)
+    if db.get_kv(f"ny_sent:{order_id}"):
+        return False
+    if db.gshop_get_order(order_id):
+        return False  # GufeShop обрабатывается в gshop.process_reviews
+    row = db.get_order_row(order_id)
+    if row is None or not row["delivered"]:
+        return False
+    if info is None:
+        try:
+            info = client.order_info(order_id)
+        except Exception:
+            return False
+    status = (info.get("status") or "").upper()
+    if status != "CLOSED" or info.get("has_review"):
+        return False
+    try:
+        ok = client.send_to_buyer(info.get("buyer") or row.get("buyer") or "", NY_TEXT)
+    except Exception as exc:
+        log.warning("Новогоднее сообщение #%s: %s", order_id, exc)
+        ok = False
+    if ok:
+        db.set_kv(f"ny_sent:{order_id}", "1")
+        log.info("Заказ #%s: отправлено новогоднее сообщение (просьба оставить отзыв)", order_id)
+    return ok

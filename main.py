@@ -49,6 +49,25 @@ def handle_new_order(client, ev: NewOrderEvent) -> None:
     except Exception as exc:
         log.exception("GufeShop: ошибка обработки заказа #%s: %s", ev.order_id, exc)
 
+    # CPM-ответ (про машину) отправляем ТОЛЬКО для заказов Car Parking Multiplayer
+    if db.gshop_get_order(ev.order_id):
+        return
+    if getattr(ev, "title", "") and not delivery.is_cpm_title(ev.title):
+        try:
+            info = client.order_info(ev.order_id)
+            title = info.get("title") or ""
+        except Exception:
+            title = ev.title
+        if gshop.find_item_by_title(title) is not None:
+            try:
+                gshop.handle_new_order(client, ev)
+            except Exception as exc:
+                log.exception("GufeShop: повторная обработка #%s: %s", ev.order_id, exc)
+            return
+        if not delivery.is_cpm_title(title):
+            log.warning("Заказ #%s с неизвестным товаром «%s» — не отправляю CPM-инструкцию", ev.order_id, title[:80])
+            return
+
     notifier.send(
         f"🛒 Новый заказ #{ev.order_id}\nПокупатель: {ev.buyer}\n"
         f"Кол-во: {ev.amount}\nСумма: {ev.price:.2f}₽"

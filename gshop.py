@@ -31,6 +31,11 @@ PAYMENT_MSG = (
     "🎁 Бонус за отзыв (GufeShop Bonus Pack — реальные аватарки) придёт в этот чат автоматически после отзыва. "
     "🏷 GufeShop — цифровые товары с автовыдачей 24/7. Приходите ещё!"
 )
+NY_TEXT = (
+    "⁡⁡⁡🌲 Поздравляю Вас с наступающим Новым Годом! 🌲\n\n"
+    "🌟 Помогите мне осуществить мою новогоднюю мечту и набрать 500 отзывов до конца года!\n"
+    "🙏 Заранее благодарю за Ваше время и поддержку!"
+)
 
 
 def load_catalog() -> list[dict]:
@@ -233,6 +238,14 @@ def process_reviews(client) -> int:
             log.debug("GufeShop: отзыв #%s пока не проверить: %s", order_id, exc)
             continue
         if not info.get("has_review"):
+            # заказ подтверждён (CLOSED), отзыва ещё нет — один раз шлём новогоднюю просьбу
+            if (info.get("status") or "").upper() == "CLOSED" and not db.get_kv(f"ny_sent:{order_id}"):
+                try:
+                    if client.send_to_buyer(info.get("buyer") or row.get("buyer") or "", NY_TEXT):
+                        db.set_kv(f"ny_sent:{order_id}", "1")
+                        log.info("GufeShop: заказ #%s — отправлено новогоднее сообщение", order_id)
+                except Exception as exc:
+                    log.warning("GufeShop: новогоднее #%s: %s", order_id, exc)
             continue
         stars = int(info.get("review_stars") or 0)
         rtext = info.get("review_text") or ""
