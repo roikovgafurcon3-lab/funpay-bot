@@ -82,11 +82,19 @@ def _index():
 
 def find_item_by_title(title: str) -> dict | None:
     _, by_title, _ = _index()
+    import re as _re
     t = _norm(title)
     if not t:
         return None
+    t = _re.sub(r"\s*\|\s*⚡?\s*автовыдача.*$", "", t)
+    t = _re.sub(r",\s*(прочее|услуги|гайды|обучение|шаблоны|моды|обои|ресурс-паки|аккаунты|дизайн|оформление)\s*$", "", t)
     if t in by_title:
         return by_title[t]
+    # сравнение без суффикса «⚡ АВТОВЫДАЧА» у каталога
+    for k, item in by_title.items():
+        kb = _re.sub(r"\s*\|\s*⚡?\s*автовыдача.*$", "", k)
+        if kb == t or (len(kb) > 10 and (t.startswith(kb) or kb.startswith(t.split(",")[0].strip()))):
+            return item
     # FunPay может обрезать название или добавить категорию
     for k, item in by_title.items():
         if len(k) > 12 and (t.startswith(k) or k.startswith(t) or k in t):

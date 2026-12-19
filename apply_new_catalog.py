@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from pathlib import Path
 
@@ -19,11 +20,24 @@ EN_PAY = ("Thank you for your purchase! Your download link is in the message abo
           "GufeShop - digital goods with 24/7 auto-delivery. Come again!")
 
 
+def base_norm(t: str) -> str:
+    t = str(t or "").lower()
+    t = re.sub(r"\s*\|\s*⚡?\s*автовыдача.*$", "", t)
+    t = re.sub(r",\s*(прочее|услуги|гайды|обучение|шаблоны|моды|обои|ресурс-паки|аккаунты|дизайн|оформление)\s*$", "", t)
+    t = re.sub(r"gufeshop", "", t)
+    t = re.sub(r"#\s*\d+", "", t)
+    t = re.sub(r"\s+", " ", t).strip(" —-–:,")
+    return t
+
+
 def main():
     logging.disable(logging.CRITICAL)
     db.init_db()
     cat = gshop.load_catalog()
     by_offer = {str(x["funpay_offer_id"]): x for x in cat if x.get("funpay_offer_id")}
+    by_base = {}
+    for x in cat:
+        by_base.setdefault(base_norm(x.get("title", "")), x)
     pages = json.loads((BASE / "telegraph_pages.json").read_text(encoding="utf-8")) if (BASE / "telegraph_pages.json").exists() else {}
     links = gshop.load_links()
     client = FunPayClient(); client.connect()
@@ -33,7 +47,10 @@ def main():
     errors = 0
     for idx, lot in enumerate(lots, 1):
         oid = str(lot["id"])
-        item = by_offer.get(oid) or gshop.find_item(lot.get("title") or "")
+        _lt = lot.get("title") or ""
+        item = (by_offer.get(oid) or by_base.get(base_norm(_lt))
+                or by_base.get(base_norm(_lt).split(",")[0])
+                or gshop.find_item(_lt))
         if not item:
             print(f"[{idx}] SKIP {oid}: нет в каталоге ({lot.get('title','')[:50]})", flush=True)
             continue
@@ -46,6 +63,9 @@ def main():
                 f.title_ru = item["title"]
                 f.description_ru = item["description"]
                 fl["fields[payment_msg][ru]"] = gshop.PAYMENT_MSG
+                if f.title_en and len(f.title_en.strip()) < 45:
+                    f.title_en = (f.title_en.strip().rstrip(".") +
+                                  " — full digital guide, files and step-by-step instructions").strip()
                 if (fl.get("fields[desc][en]") or "").strip():
                     fl["fields[payment_msg][en]"] = EN_PAY
                 link = (pages.get(oid) or {}).get("url") or links.get(oid, "")
@@ -73,14 +93,16 @@ def main():
                 break
             except Exception as exc:
                 msg = str(exc)
-                if "Слишком много товаров" in msg or "429" in msg:
+                body = ""
+                try:
+                    body = exc.args[0].text[:300]
+                except Exception:
+                    pass
+                if "Слишком много товаров" in body or "429" in msg:
                     print(f"[{idx}] {oid}: лимит FunPay — ждём 120 сек (попытка {tries})", flush=True)
                     time.sleep(120)
-                elif "Заполните все поля" in msg:
-                    try:
-                        print(f"[{idx}] ERR {oid}: {exc.args[0].text[:220]}", flush=True)
-                    except Exception:
-                        print(f"[{idx}] ERR {oid}: {msg[:150]}", flush=True)
+                elif "Заполните все поля" in body or "Заполните все поля" in msg:
+                    print(f"[{idx}] ERR {oid}: {body or msg[:150]}", flush=True)
                     errors += 1
                     break
                 else:
