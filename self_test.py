@@ -273,6 +273,29 @@ def main() -> None:
     check("GufeShop" not in gshop._clean_en("GufeShop #085 game config/settings preset (RU) | auto-delivery 24/7")
           and "#" not in gshop._clean_en("GufeShop #085 game config/settings preset (RU) | auto-delivery 24/7"),
           "fix_bad_lots: чистка английского названия")
+    check(delivery.is_cpm_title("CS2 Radar/hud Pack — информативные настройки") is False,
+          "CPM-ответ не для GufeShop-товаров")
+    check(delivery.is_cpm_title("Вся Машина 🚘 все уровни пройдены ✅ 50м 💰 500к монет 🪙") is True,
+          "CPM-ответ для Car Parking")
+    # новогоднее сообщение после подтверждения (CLOSED, без отзыва) — один раз
+    gf2 = GufeFakeClient()
+    gf2.review = {"has_review": False, "review_stars": None, "review_text": None, "review_reply": None,
+                  "buyer": "buyer_ny", "title": first_item["title"], "status": "CLOSED"}
+    db.gshop_add_order("NY-1", "buyer_ny", first_item["title"], str(first_item["funpay_offer_id"]), 1.0)
+    gshop.process_reviews(gf2)
+    ny_msgs = [t for u, t in gf2.sent if "500 отзывов" in t]
+    check(len(ny_msgs) == 1 and "Новым Годом" in ny_msgs[0], "новогоднее сообщение отправлено после подтверждения")
+    gshop.process_reviews(gf2)
+    check(len([t for u, t in gf2.sent if "500 отзывов" in t]) == 1, "новогоднее сообщение не дублируется")
+    # сверка CPM не трогает GufeShop-заказ
+    sent_msgs.clear()
+    db.add_accounts([("acc8@gmail.com", "pass8", "")], "main")
+    before2 = db.free_count("main")
+    rc3 = ReconcileClient([*old_orders, NewOrderEvent("GS-RECON", "buyer_gs", 1, 1.0, status="PAID",
+        date=time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(time.time() + 14400)),
+        title=first_item["title"])], [])
+    delivery.reconcile_orders(rc3)
+    check(db.free_count("main") == before2 and not sent_msgs, "сверка CPM игнорирует заказы GufeShop")
 
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 

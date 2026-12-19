@@ -224,6 +224,7 @@ def main() -> None:
         threading.Thread(target=scheduler.reconcile_loop, args=(client, stop_event), name="reconcile", daemon=True),
         threading.Thread(target=scheduler.relogin_loop, args=(client, stop_event), name="relogin", daemon=True),
         threading.Thread(target=scheduler.gshop_loop, args=(client, stop_event), name="gshop", daemon=True),
+        threading.Thread(target=scheduler.telegraph_loop, args=(client, stop_event), name="telegraph", daemon=True),
         threading.Thread(target=tg_commands.tg_loop, args=(client, stop_event), name="telegram", daemon=True),
     ]
     for t in threads:

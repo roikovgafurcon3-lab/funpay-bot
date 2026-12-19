@@ -289,8 +289,14 @@ def main():
                 "content": content,
             })
             if not res.get("ok"):
-                print(f"[{i}] {oid} ERR: {str(res)[:150]}", flush=True)
+                err = str(res.get("error") or res)
+                print(f"[{i}] {oid} ERR: {err[:150]}", flush=True)
                 errors += 1
+                if "FLOOD_WAIT" in err:
+                    PAGES_FILE.write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
+                    gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+                    print("FLOOD_WAIT — сохранил прогресс и остановился (повторю позже)", flush=True)
+                    return
                 time.sleep(2)
                 continue
             page = res["result"]
@@ -304,6 +310,10 @@ def main():
         except Exception as exc:
             errors += 1
             print(f"[{i}] {oid} EXC: {str(exc)[:150]}", flush=True)
+            if "FLOOD_WAIT" in str(exc):
+                PAGES_FILE.write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
+                gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+                return
             time.sleep(2)
         if i % 25 == 0:
             PAGES_FILE.write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -315,3 +325,48 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def publish_pending(limit: int = 10) -> tuple[int, int]:
+    """Публикует до limit недостающих страниц из каталога (для фонового потока бота).
+    Возвращает (опубликовано, flood_wait_sec)."""
+    try:
+        token = get_token()
+    except Exception as exc:
+        print(f"telegraph token error: {exc}", flush=True)
+        return 0, 3600
+    pages = json.loads(PAGES_FILE.read_text(encoding="utf-8")) if PAGES_FILE.exists() else {}
+    links = gshop.load_links()
+    cat = gshop.load_catalog()
+    targets = [x for x in cat if x.get("funpay_offer_id") and str(x["funpay_offer_id"]) not in pages]
+    done = 0
+    for item in targets[:limit]:
+        oid = str(item["funpay_offer_id"])
+        try:
+            content = content_for(item)
+            res = _api("createPage", {"access_token": token, "title": (item.get("title") or "")[:250],
+                                      "author_name": "GufeShop", "content": content})
+            if not res.get("ok"):
+                err = str(res.get("error") or res)
+                if "FLOOD_WAIT" in err:
+                    try:
+                        wait = int(err.split("FLOOD_WAIT_")[1].split("'")[0].split('"')[0])
+                    except Exception:
+                        wait = 3600
+                    PAGES_FILE.write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
+                    gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+                    return done, wait
+                continue
+            page = res["result"]
+            pages[oid] = {"path": page["path"], "url": page["url"], "title": item.get("title") or ""}
+            links[oid] = page["url"]
+            done += 1
+            time.sleep(1.0)
+        except Exception as exc:
+            if "FLOOD_WAIT" in str(exc):
+                return done, 3600
+            continue
+    if done:
+        PAGES_FILE.write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
+        gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+    return done, 0
