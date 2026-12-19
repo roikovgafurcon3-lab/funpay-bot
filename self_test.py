@@ -190,10 +190,13 @@ def main() -> None:
     check(bonus_zip.exists(), "бонус-пак существует")
     with zipfile.ZipFile(bonus_zip) as zf:
         names = zf.namelist()
-    check(sum(1 for n in names if n.startswith("bonus/avatars/")) == 50, "бонус-пак: 50 аватарок")
-    check(sum(1 for n in names if n.startswith("bonus/wallpapers/")) == 20, "бонус-пак: 20 обоев")
-    check(sum(1 for n in names if n.startswith("bonus/themes/")) == 20, "бонус-пак: 10 тем (css+json)")
-    check(sum(1 for n in names if n.startswith("bonus/checklists/")) == 5, "бонус-пак: 5 чек-листов")
+    check(sum(1 for n in names if n.startswith("avatars/avatar_")) >= 20, "бонус-пак из доки: аватарки внутри")
+    check(any(n == "README.md" for n in names), "бонус-пак: README со ссылками из доки")
+    readme = zf_readme = ""
+    with zipfile.ZipFile(bonus_zip) as zf:
+        readme = zf.read("README.md").decode("utf-8", "ignore")
+    check("disk.yandex.ru/d/Ng-z47cIsSkDrg" in readme and "t.me/anmroom" in readme,
+          "бонус-пак: ссылки из гугл-доки")
 
     import gshop
     from funpay_client import NewOrderEvent
@@ -245,9 +248,9 @@ def main() -> None:
     check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1],
           "GufeShop: ответ на отзыв без фразы про ПК")
     bonus_txt = gf.sent[-1][1]
-    check(first_item["title"] in bonus_txt and "GufeShop Bonus Pack" in bonus_txt and
-          "Приходите ещё" in bonus_txt and "Коплю на компьютер" in bonus_txt,
-          "GufeShop: бонусное сообщение содержит товар, бонус, «Приходите ещё» и фразу про ПК")
+    check(first_item["title"] in bonus_txt and "disk.yandex.ru/d/Ng-z47cIsSkDrg" in bonus_txt and
+          "t.me/anmroom" in bonus_txt and "Приходите ещё" in bonus_txt and "Коплю на компьютер" in bonus_txt,
+          "GufeShop: бонусное сообщение содержит товар, ссылки из доки, «Приходите ещё» и фразу про ПК")
     check(gshop.process_reviews(gf) == 0, "GufeShop: бонус не выдаётся повторно")
 
     # автопополнение лота
@@ -264,6 +267,12 @@ def main() -> None:
     check("GufeShop" in tg_cmd._stats_text(), "Telegram: /stats показывает GufeShop")
     check(tg_cmd._resolve_lot_id(first_item["id"]) == str(first_item["funpay_offer_id"]),
           "Telegram: /lot по № каталога находит лот FunPay")
+    check("GufeShop" not in gshop._clean_title("GufeShop ⚡ #085 CS2 Crosshair Pack — 50 прицелов | Автовыдача 24/7")
+          and "#" not in gshop._clean_title("GufeShop ⚡ #085 CS2 Crosshair Pack — 50 прицелов | Автовыдача 24/7"),
+          "fix_bad_lots: чистка названия от GufeShop и #номера")
+    check("GufeShop" not in gshop._clean_en("GufeShop #085 game config/settings preset (RU) | auto-delivery 24/7")
+          and "#" not in gshop._clean_en("GufeShop #085 game config/settings preset (RU) | auto-delivery 24/7"),
+          "fix_bad_lots: чистка английского названия")
 
     print("\nВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
 

@@ -309,7 +309,7 @@ class FunPayClient:
                       amount: int | None = None, active: bool | None = None,
                       secrets: list[str] | None = None, auto_delivery: bool | None = None,
                       payment_msg: str | None = None, title_en: str | None = None,
-                      description_en: str | None = None) -> bool:
+                      description_en: str | None = None, payment_msg_en: str | None = None) -> bool:
         f = self._get_lot_fields(int(lot_id))
         if title is not None:
             f.title_ru = title
@@ -332,6 +332,8 @@ class FunPayClient:
             f.fields["auto_delivery"] = "on" if auto_delivery else ""
         if payment_msg is not None:
             f.fields["fields[payment_msg][ru]"] = payment_msg
+        if payment_msg_en is not None:
+            f.fields["fields[payment_msg][en]"] = payment_msg_en
         self.acc.save_lot(f)
         return True
 

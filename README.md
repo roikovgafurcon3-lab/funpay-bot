@@ -186,9 +186,11 @@ AES-256 и коммитится в приватный репозиторий в 
   Бренд «GufeShop» — только в описании. Описания переписаны подробно (что входит, как пользоваться,
   выдача, поддержка, бонус за отзыв) — генератор `generate_descriptions.py`, каталог `gufe_catalog.json`
   (1000 товаров с уникальными описаниями 700–1500+ символов).
-- **GufeShop Bonus Pack** (`assets/gufe_bonus_pack.zip`): 50 аватарок PNG, 20 обоев JPG, 10 тем
-  CSS/JSON, 5 чек-листов/шпаргалок. Ссылка:
-  `https://raw.githubusercontent.com/roikovgafurcon3-lab/funpay-bot/main/assets/gufe_bonus_pack.zip`
+- **Бонус за отзыв из гугл-доки**: `assets/gufe_bonus_pack.zip` — один архив с реальными
+  аватарками из пака «29К аватарок аниме» (t.me/anmroom) + ссылки из доки:
+  ПАК 18К АВАТАРОК `https://disk.yandex.ru/d/Ng-z47cIsSkDrg` и `https://t.me/anmroom`.
+  Ссылка на архив: `https://raw.githubusercontent.com/roikovgafurcon3-lab/funpay-bot/main/assets/gufe_bonus_pack.zip`.
+  Исходные описания/ссылки из гугл-доки сохранены в `gufe_doc.json` и `GufeShop_ГуглДок.txt`.
 - 42 лота, где FunPay не поддерживает встроенную автовыдачу, получили готовые ZIP-товары
   (`assets/products/<offer_id>.zip`) и выдаются ботом в чат (ссылка + инструкция) сразу после оплаты.
 - `gshop.py` — обработка заказов GufeShop: пишет покупателю, что он купил, и «Приходите ещё!»;
@@ -233,5 +235,7 @@ AES-256 и коммитится в приватный репозиторий в 
 | `build_assets.py` | сборка бонус-пака и 42 ZIP-товаров |
 | `update_lots.py` | массовое обновление лотов на FunPay |
 | `verify_lots.py` | проверка всех живых лотов |
+| `fix_lots.py` | чистка названий/описаний всех лотов (RU+EN) и авто-фикс `fix_bad_lots` |
+| `gufe_doc.json`, `GufeShop_ГуглДок.txt` | разобранная гугл-дока: 30 товаров с описаниями и ссылками |
 | `gshop.py` | заказы, отзывы, бонусы, синхронизация/автопополнение |
 | `review_reply_gshop.txt` | ответ продавца на отзыв GufeShop (без фразы про ПК) |

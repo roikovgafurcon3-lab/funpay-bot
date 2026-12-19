@@ -28,7 +28,8 @@ LINKS_FILE = BASE_DIR / "gshop_links.json"
 BONUS_URL = "https://raw.githubusercontent.com/roikovgafurcon3-lab/funpay-bot/main/assets/gufe_bonus_pack.zip"
 PAYMENT_MSG = (
     "✅ Спасибо за покупку! Ссылка на товар — в сообщении выше. "
-    "🎁 Бонус за отзыв (GufeShop Bonus Pack) придёт в этот чат автоматически после отзыва. "
+    "🎁 Бонус за отзыв (реальные паки аватарок: 18К — https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
+    "29К аниме — https://t.me/anmroom) придёт в этот чат автоматически после отзыва. "
     "🏷 GufeShop — цифровые товары с автовыдачей 24/7. Приходите ещё!"
 )
 
@@ -123,8 +124,7 @@ def _order_message(item: dict, order_id: str, buyer: str) -> str:
         f"⚡ Ссылка также приходит в чат автоматически (автовыдача FunPay / бот 24/7).\n"
         f"⚙️ Скачайте архив, распакуйте и следуйте инструкции — займёт 5–15 минут.\n"
         f"💬 Если ссылка не пришла или что-то не открывается — напишите в чат, поможем.\n\n"
-        f"🎁 За отзыв — GufeShop Bonus Pack (50 аватарок, 20 обонов, 10 тем и 5 чек-листов) "
-        f"придёт сюда автоматически.\n"
+        f"🎁 За отзыв — бонус-пак реальных аватарок придёт сюда автоматически.\n"
         f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
         f"Спасибо за покупку! Приходите ещё! 🙌"
     ).replace("обонов", "обоев")
@@ -133,12 +133,12 @@ def _order_message(item: dict, order_id: str, buyer: str) -> str:
 def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
     title = item.get("title") if item else "цифровой товар GufeShop"
     return (
-        f"🎁 Спасибо за отзыв! Ваш бонус — GufeShop Bonus Pack.\n\n"
+        f"🎁 Спасибо за отзыв! Ваш бонус — аватарки из наших паков.\n\n"
         f"🛍 Вы покупали: {title} (заказ #{order_id})\n"
-        f"🔗 Скачать бонус: {BONUS_URL}\n"
-        f"📦 Что внутри: 50 аватарок PNG, 20 обоев JPG, 10 тем (CSS/JSON), "
-        f"5 чек-листов и шпаргалок, промпты для нейросетей.\n"
-        f"⚙️ Распакуйте архив и пользуйтесь — устанавливать ничего не нужно.\n\n"
+        f"🔗 Архив с аватарками: {BONUS_URL}\n"
+        f"🔗 ПАК 18К АВАТАРОК: https://disk.yandex.ru/d/Ng-z47cIsSkDrg\n"
+        f"🔗 БОЛЕЕ 29К АВАТАРОК В СТИЛЕ АНИМЕ: https://t.me/anmroom\n"
+        f"⚙️ Скачайте архив или переходите по ссылкам — всё готово к использованию.\n\n"
         f"💻 Коплю на компьютер — буду рад каждой копейке! 💵 Спасибо, что помогаете!\n"
         f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
         f"Приходите ещё! Будем рады видеть вас снова! 🙌"
@@ -507,3 +507,128 @@ def create_lot_from_catalog(client, item: dict, template_id: str = "") -> str:
     global _CATALOG, _BY_TITLE, _BY_OFFER
     _CATALOG = _BY_TITLE = _BY_OFFER = None
     return f"✅ Новый лот создан: {new_id}\n{title} — {f.price}₽\nhttps://funpay.com/lots/offer?id={new_id}"
+
+
+# ===== авто-исправление любых лотов с «GufeShop ⚡ #номер» =====
+
+_BAD_TITLE_RE = None
+
+
+def _clean_title(raw: str) -> str:
+    global _BAD_TITLE_RE
+    if _BAD_TITLE_RE is None:
+        import re as _re
+        _BAD_TITLE_RE = _re.compile(r"(?:^|\s)(?:#|№)\s*\d+\b")
+    import re as _re
+    t = str(raw or "").strip()
+    t = _re.sub(r"\s*\|.*$", "", t)
+    t = t.replace("`", "").replace("⚡", " ")
+    t = _re.sub(r"GufeShop", "", t, flags=_re.I)
+    t = _BAD_TITLE_RE.sub(" ", t)
+    t = _re.sub(r"\s{2,}", " ", t).strip(" —-–:•|")
+    return t
+
+
+def _clean_en(raw: str) -> str:
+    import re as _re
+    t = str(raw or "").strip()
+    t = _re.sub(r"\s*\|.*$", "", t)
+    t = _re.sub(r"GufeShop", "", t, flags=_re.I)
+    t = t.replace("⚡", " ")
+    t = _re.sub(r"(?:^|\s)(?:#|№)\s*\d+\b", " ", t)
+    t = _re.sub(r"[А-Яа-яЁё]+", "", t)
+    t = _re.sub(r"\s{2,}", " ", t).strip(" -–—:,")
+    if len(t) < 40:
+        base = t or "game guide, config and settings"
+        t = f"Digital product: {base} — guide, files and instructions (RU)"
+    return t[:90].rsplit(" ", 1)[0] if len(t) > 90 else t
+
+
+def fix_bad_lots(client, limit: int = 8) -> str:
+    """Находит лоты с «GufeShop»/«#номер» в названии и приводит их к каталогу (RU+EN)."""
+    import re as _re
+    cat = _index()[0]
+    by_id = {str(x.get("id")): x for x in cat}
+    try:
+        lots = client.get_my_lots()
+    except Exception as exc:
+        return f"fix_bad_lots: не удалось получить лоты: {exc}"
+    bad = []
+    for lot in lots:
+        oid = str(lot.get("id"))
+        if config.LOT_ID and oid == str(config.LOT_ID):
+            continue
+        title = lot.get("title") or ""
+        if "gufeshop" in title.lower() or _re.search(r"(?:^|\s)(?:#|№)\s*\d+", title):
+            bad.append(lot)
+    if not bad:
+        return "fix_bad_lots: плохих названий нет"
+    links = load_links()
+    fixed = 0
+    errors = 0
+    for lot in bad[:limit]:
+        oid = str(lot["id"])
+        try:
+            d = client.get_lot_dict(oid)
+            title = d.get("title") or ""
+            m = _re.search(r"#\s*(\d+)", title)
+            item = by_id.get(str(int(m.group(1)))) if m else None
+            new_title = item["title"] if item else _clean_title(title)
+            new_desc = item["description"] if item else (d.get("description") or "")
+            if not new_title or "GufeShop" in new_title:
+                continue
+            # ссылка на товар: от исходного лота каталога
+            link = links.get(oid) or ""
+            if not link and item:
+                old_offer = str(item.get("funpay_offer_id") or "")
+                link = links.get(old_offer, "")
+            if link and oid not in links:
+                links[oid] = link
+            en_pay = ("Thank you for your purchase! Your download link is in the message above. "
+                      "Review bonus (real avatar packs: 18K - https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
+                      "29K anime - https://t.me/anmroom) will arrive in this chat automatically after your review. "
+                      "GufeShop - digital goods with 24/7 auto-delivery. Come again!")
+            kwargs = dict(title=new_title, description=new_desc, active=True, payment_msg=PAYMENT_MSG,
+                          title_en=_clean_en(d.get("title_en") or ""), payment_msg_en=en_pay)
+            if len((d.get("description_en") or "").strip()) < 800:
+                kwargs["description_en"] = (
+                    "Digital product from GufeShop with 24/7 auto-delivery.\n\n"
+                    "What you get (ZIP archive / files, the download link is sent to the chat automatically right after payment):\n"
+                    "• Ready-to-use materials listed in the product title\n"
+                    "• Step-by-step guide (guide.md / README) and quick-start checklist\n"
+                    "• All files open on PC and mobile; no special skills required\n\n"
+                    "How to use:\n1. Download and unzip the archive.\n2. Open guide.md and follow the steps.\n"
+                    "3. Make a backup before changing system files.\n\n"
+                    "Support: if the link does not arrive or a file will not open, message us in the deal chat and we will help.\n"
+                    "Digital goods: refunds after the link is delivered are not provided — ask questions before purchase.\n\n"
+                    "Review bonus: real avatar packs (18K avatars — https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
+                    "29K anime avatars — https://t.me/anmroom) are sent to the chat automatically after your review.\n"
+                    "GufeShop — digital goods with 24/7 auto-delivery. Come again!\n"
+                    "Saving up for a computer — every penny helps! Thank you for your support!"
+                )
+            chat_only = db.get_kv(f"gshop_chatonly:{oid}") == "1"
+            if link and not chat_only:
+                kwargs["secrets"] = [link] * 50
+                kwargs["auto_delivery"] = True
+                if not d.get("amount") or int(d.get("amount") or 0) < 5:
+                    kwargs["amount"] = 50
+            client.save_lot_dict(oid, **kwargs)
+            if link and not chat_only:
+                try:
+                    after = client.get_lot_dict(oid)
+                    if not after.get("auto_delivery") or not after.get("secrets"):
+                        db.set_kv(f"gshop_chatonly:{oid}", "1")
+                except Exception:
+                    pass
+            fixed += 1
+            log.info("fix_bad_lots: %s → %s", oid, new_title)
+        except Exception as exc:
+            errors += 1
+            log.warning("fix_bad_lots %s: %s", oid, exc)
+        time.sleep(0.4)
+    if links:
+        try:
+            LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
+        except Exception:
+            pass
+    return f"fix_bad_lots: исправлено {fixed} из {len(bad)}, ошибок {errors}"

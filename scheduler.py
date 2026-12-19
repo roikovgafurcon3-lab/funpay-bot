@@ -184,6 +184,12 @@ def gshop_loop(client, stop_event: threading.Event) -> None:
             gshop.process_reviews(client)
         except Exception as exc:
             log.warning("GufeShop reviews: %s", exc)
+        try:
+            msg_fix = gshop.fix_bad_lots(client, limit=8)
+            if "плохих названий нет" not in msg_fix:
+                log.info(msg_fix)
+        except Exception as exc:
+            log.warning("GufeShop fix_bad_lots: %s", exc)
         if cycle % 3 == 0:
             try:
                 msg = gshop.sync_batch(client, limit=10)
