@@ -107,12 +107,18 @@ def raise_loop(client, stop_event: threading.Event) -> None:
             if raised:
                 log.info("За цикл поднято подкатегорий: %s", raised)
 
-        # Заодно освежаем CPM-лот (количество/секреты)
+        # Освежаем CPM-лот не чаще раза в час (чтобы не тратить лимит запросов FunPay)
         if config.AUTO_UPDATE_LOT and config.LOT_ID:
             try:
-                delivery.sync_lot(client)
-            except Exception as exc:
-                log.warning("sync_lot: %s", exc)
+                last_sync = float(db.get_kv("last_cpm_sync_at") or 0)
+            except ValueError:
+                last_sync = 0.0
+            if time.time() - last_sync >= 3600:
+                try:
+                    delivery.sync_lot(client)
+                    db.set_kv("last_cpm_sync_at", str(int(time.time())))
+                except Exception as exc:
+                    log.warning("sync_lot: %s", exc)
         stop_event.wait(config.RAISE_CHECK_INTERVAL)
 
 
@@ -149,14 +155,14 @@ def review_loop(client, stop_event: threading.Event) -> None:
             gshop.process_reviews(client)
         except Exception as exc:
             log.warning("GufeShop: ошибка проверки отзывов: %s", exc)
-        stop_event.wait(config.REVIEW_POLL_INTERVAL)
+        stop_event.wait(max(240, config.REVIEW_POLL_INTERVAL))
 
 
 def reconcile_loop(client, stop_event: threading.Event) -> None:
     """Периодически сверяет заказы FunPay со складом — на случай пропущенных событий."""
     if config.DELIVERY_MODE != "funpay_auto" or not config.LOT_ID:
         return
-    interval = max(30, config.RECONCILE_INTERVAL)
+    interval = max(300, config.RECONCILE_INTERVAL)
     while not stop_event.wait(interval):
         try:
             delivery.reconcile_orders(client)
@@ -177,31 +183,34 @@ def relogin_loop(client, stop_event: threading.Event) -> None:
 
 
 def gshop_loop(client, stop_event: threading.Event) -> None:
-    """GufeShop 24/7: заказы, отзывы/бонусы, автопополнение и синхронизация лотов."""
+    """GufeShop 24/7 с щадящим лимитом запросов: FunPay банит за частые запросы (429)."""
     cycle = 0
     while not stop_event.wait(60):
         cycle += 1
-        try:
-            gshop.scan_orders(client, announce=True)
-        except Exception as exc:
-            log.warning("GufeShop scan: %s", exc)
-        try:
-            gshop.process_reviews(client)
-        except Exception as exc:
-            log.warning("GufeShop reviews: %s", exc)
-        try:
-            msg_fix = gshop.fix_bad_lots(client, limit=8)
-            if "плохих названий нет" not in msg_fix:
-                log.info(msg_fix)
-        except Exception as exc:
-            log.warning("GufeShop fix_bad_lots: %s", exc)
-        if cycle % 3 == 0:
+        if cycle % 5 == 1:  # раз в 5 минут
             try:
-                msg = gshop.sync_batch(client, limit=10)
+                gshop.scan_orders(client, announce=True)
+            except Exception as exc:
+                log.warning("GufeShop scan: %s", exc)
+        if cycle % 4 == 2:  # раз в 4 минуты
+            try:
+                gshop.process_reviews(client)
+            except Exception as exc:
+                log.warning("GufeShop reviews: %s", exc)
+        if cycle % 15 == 3:  # раз в 15 минут, по 3 лота
+            try:
+                msg_fix = gshop.fix_bad_lots(client, limit=3)
+                if "плохих названий нет" not in msg_fix:
+                    log.info(msg_fix)
+            except Exception as exc:
+                log.warning("GufeShop fix_bad_lots: %s", exc)
+        if cycle % 20 == 4:  # раз в 20 минут, по 3 лота
+            try:
+                msg = gshop.sync_batch(client, limit=3)
                 log.info(msg)
             except Exception as exc:
                 log.warning("GufeShop sync: %s", exc)
-        if cycle % 10 == 0:
+        if cycle % 30 == 5:
             try:
                 gshop.auto_import_stock()
             except Exception as exc:
@@ -221,7 +230,7 @@ def telegraph_loop(client, stop_event: threading.Event) -> None:
             else:
                 if done:
                     log.info("telegraph: опубликовано страниц: %s", done)
-                wait_sec = 600
+                wait_sec = 1200
         except Exception as exc:
             log.warning("telegraph_loop: %s", exc)
-            wait_sec = 900
+            wait_sec = 1200

@@ -2,12 +2,28 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass
 
 import config
 
 log = logging.getLogger("funpay")
+_THROTTLE_LOCK = threading.Lock()
+_LAST_REQUEST_AT = 0.0
+_RATE_BLOCK_UNTIL = 0.0
+MIN_REQUEST_INTERVAL = 0.5  # сек между любыми запросами к FunPay (одна сессия)
+
+
+def _throttle() -> None:
+    """Глобальная пауза между запросами и ожидание после 429 (для всех потоков)."""
+    global _LAST_REQUEST_AT, _RATE_BLOCK_UNTIL
+    with _THROTTLE_LOCK:
+        now = time.time()
+        wait = max(_LAST_REQUEST_AT + MIN_REQUEST_INTERVAL, _RATE_BLOCK_UNTIL) - now
+        if wait > 0:
+            time.sleep(min(wait, 35))
+        _LAST_REQUEST_AT = time.time()
 
 try:
     from bs4 import BeautifulSoup
@@ -73,11 +89,21 @@ class FunPayClient:
 
     def _method(self, request_method: str, api_method: str, headers: dict, payload, exclude_phpsessid: bool = False,
                 raise_not_200: bool = False) -> requests.Response:
-        """Подмена Account.method: единая сессия со всеми cookie (golden_key, PHPSESSID, golden_seal)."""
+        """Подмена Account.method: единая сессия + троттлинг + ожидание при 429."""
+        global _RATE_BLOCK_UNTIL
         link = api_method if api_method.startswith("https://funpay.com") else "https://funpay.com/" + api_method
-        resp = self.session.request(
-            request_method, link, headers=headers, data=payload, timeout=config.REQUEST_TIMEOUT
-        )
+        resp = None
+        for attempt in range(1, 3):
+            _throttle()
+            resp = self.session.request(
+                request_method, link, headers=headers, data=payload, timeout=config.REQUEST_TIMEOUT
+            )
+            if resp.status_code == 429:
+                _RATE_BLOCK_UNTIL = time.time() + 25
+                log.warning("FunPay 429 (слишком много запросов): %s — пауза 25 сек", api_method)
+                if attempt == 1:
+                    continue
+            break
         if resp.status_code == 403:
             raise exceptions.UnauthorizedError(resp)
         if resp.status_code != 200 and raise_not_200:
@@ -379,6 +405,7 @@ class FunPayClient:
             "request": json.dumps(request),
             "csrf_token": self.acc.csrf_token,
         }
+        _throttle()
         resp = self.session.post(
             "https://funpay.com/runner/", headers=headers, data=payload, timeout=config.REQUEST_TIMEOUT
         )
@@ -478,6 +505,7 @@ class FunPayClient:
             "orderId": str(order_id),
         }
         try:
+            _throttle()
             resp = self.session.post(
                 "https://funpay.com/orders/review",
                 headers=headers,

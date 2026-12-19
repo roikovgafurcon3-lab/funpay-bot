@@ -239,7 +239,7 @@ def scan_orders(client, announce: bool = True) -> int:
 def process_reviews(client) -> int:
     """Ответ продавца на отзыв + автоматическая выдача бонуса GufeShop Bonus Pack."""
     done = 0
-    for row in db.gshop_pending_reviews():
+    for row in db.gshop_pending_reviews(limit=40):
         order_id = row["order_id"]
         try:
             info = client.order_info(order_id)
