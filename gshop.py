@@ -28,8 +28,7 @@ LINKS_FILE = BASE_DIR / "gshop_links.json"
 BONUS_URL = "https://raw.githubusercontent.com/roikovgafurcon3-lab/funpay-bot/main/assets/gufe_bonus_pack.zip"
 PAYMENT_MSG = (
     "✅ Спасибо за покупку! Ссылка на товар — в сообщении выше. "
-    "🎁 Бонус за отзыв (реальные паки аватарок: 18К — https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
-    "29К аниме — https://t.me/anmroom) придёт в этот чат автоматически после отзыва. "
+    "🎁 Бонус за отзыв (GufeShop Bonus Pack — реальные аватарки) придёт в этот чат автоматически после отзыва. "
     "🏷 GufeShop — цифровые товары с автовыдачей 24/7. Приходите ещё!"
 )
 
@@ -133,13 +132,10 @@ def _order_message(item: dict, order_id: str, buyer: str) -> str:
 def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
     title = item.get("title") if item else "цифровой товар GufeShop"
     return (
-        f"🎁 Спасибо за отзыв! Ваш бонус — аватарки из наших паков.\n\n"
+        f"🎁 Спасибо за отзыв! Ваш бонус — GufeShop Bonus Pack (реальные аватарки).\n\n"
         f"🛍 Вы покупали: {title} (заказ #{order_id})\n"
-        f"🔗 Архив с аватарками: {BONUS_URL}\n"
-        f"🔗 ПАК 18К АВАТАРОК: https://disk.yandex.ru/d/Ng-z47cIsSkDrg\n"
-        f"🔗 БОЛЕЕ 29К АВАТАРОК В СТИЛЕ АНИМЕ: https://t.me/anmroom\n"
-        f"⚙️ Скачайте архив или переходите по ссылкам — всё готово к использованию.\n\n"
-        f"💻 Коплю на компьютер — буду рад каждой копейке! 💵 Спасибо, что помогаете!\n"
+        f"🔗 Скачать архив: {BONUS_URL}\n"
+        f"⚙️ Распакуйте архив и пользуйтесь — устанавливать ничего не нужно.\n\n"
         f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
         f"Приходите ещё! Будем рады видеть вас снова! 🙌"
     )
@@ -575,6 +571,8 @@ def fix_bad_lots(client, limit: int = 8) -> str:
             item = by_id.get(str(int(m.group(1)))) if m else None
             new_title = item["title"] if item else _clean_title(title)
             new_desc = item["description"] if item else (d.get("description") or "")
+            if "АВТОВЫДАЧА 24/7" not in (new_desc or "")[:250]:
+                new_desc = "⚡⚡⚡ АВТОВЫДАЧА 24/7 — товар приходит сразу после оплаты! ⚡⚡⚡\n\n" + (new_desc or "")
             if not new_title or "GufeShop" in new_title:
                 continue
             # ссылка на товар: от исходного лота каталога
@@ -585,8 +583,7 @@ def fix_bad_lots(client, limit: int = 8) -> str:
             if link and oid not in links:
                 links[oid] = link
             en_pay = ("Thank you for your purchase! Your download link is in the message above. "
-                      "Review bonus (real avatar packs: 18K - https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
-                      "29K anime - https://t.me/anmroom) will arrive in this chat automatically after your review. "
+                      "Review bonus (GufeShop Bonus Pack - real avatars) will arrive in this chat automatically after your review. "
                       "GufeShop - digital goods with 24/7 auto-delivery. Come again!")
             kwargs = dict(title=new_title, description=new_desc, active=True, payment_msg=PAYMENT_MSG,
                           title_en=_clean_en(d.get("title_en") or ""), payment_msg_en=en_pay)
@@ -601,8 +598,7 @@ def fix_bad_lots(client, limit: int = 8) -> str:
                     "3. Make a backup before changing system files.\n\n"
                     "Support: if the link does not arrive or a file will not open, message us in the deal chat and we will help.\n"
                     "Digital goods: refunds after the link is delivered are not provided — ask questions before purchase.\n\n"
-                    "Review bonus: real avatar packs (18K avatars — https://disk.yandex.ru/d/Ng-z47cIsSkDrg , "
-                    "29K anime avatars — https://t.me/anmroom) are sent to the chat automatically after your review.\n"
+                    "Review bonus: GufeShop Bonus Pack (real avatars) is sent to the chat automatically after your review.\n"
                     "GufeShop — digital goods with 24/7 auto-delivery. Come again!\n"
                     "Saving up for a computer — every penny helps! Thank you for your support!"
                 )

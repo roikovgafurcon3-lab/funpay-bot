@@ -180,8 +180,8 @@ def main() -> None:
           "review_reply: без фразы про компьютер")
     check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
           "review_reply_gshop: без фразы про компьютер")
-    check("Коплю на компьютер" in (config.BASE_DIR / "message_bonus.txt").read_text(encoding="utf-8"),
-          "message_bonus: фраза про компьютер разрешена")
+    check("Коплю на компьютер" not in (config.BASE_DIR / "message_bonus.txt").read_text(encoding="utf-8"),
+          "message_bonus: донаты убраны из бонуса за отзыв")
     check("Коплю на компьютер" not in (config.BASE_DIR / "message_auto.txt").read_text(encoding="utf-8"),
           "message_auto: без фразы про компьютер")
 
@@ -195,8 +195,8 @@ def main() -> None:
     readme = zf_readme = ""
     with zipfile.ZipFile(bonus_zip) as zf:
         readme = zf.read("README.md").decode("utf-8", "ignore")
-    check("disk.yandex.ru/d/Ng-z47cIsSkDrg" in readme and "t.me/anmroom" in readme,
-          "бонус-пак: ссылки из гугл-доки")
+    check("GufeShop Bonus Pack" in readme and "Приходите ещё" in readme,
+          "бонус-пак: README GufeShop без чужих ссылок")
 
     import gshop
     from funpay_client import NewOrderEvent
@@ -248,9 +248,9 @@ def main() -> None:
     check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1],
           "GufeShop: ответ на отзыв без фразы про ПК")
     bonus_txt = gf.sent[-1][1]
-    check(first_item["title"] in bonus_txt and "disk.yandex.ru/d/Ng-z47cIsSkDrg" in bonus_txt and
-          "t.me/anmroom" in bonus_txt and "Приходите ещё" in bonus_txt and "Коплю на компьютер" in bonus_txt,
-          "GufeShop: бонусное сообщение содержит товар, ссылки из доки, «Приходите ещё» и фразу про ПК")
+    check(first_item["title"] in bonus_txt and "GufeShop Bonus Pack" in bonus_txt and
+          "Приходите ещё" in bonus_txt and "Коплю на компьютер" not in bonus_txt and "anmroom" not in bonus_txt,
+          "GufeShop: бонусное сообщение содержит товар, бонус, «Приходите ещё», без донатов и чужих ссылок")
     check(gshop.process_reviews(gf) == 0, "GufeShop: бонус не выдаётся повторно")
 
     # автопополнение лота
