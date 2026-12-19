@@ -100,7 +100,7 @@ def main():
                     pass
                 if "Слишком много товаров" in body or "429" in msg:
                     print(f"[{idx}] {oid}: лимит FunPay — ждём 120 сек (попытка {tries})", flush=True)
-                    time.sleep(120)
+                    time.sleep(4.0)
                 elif "Заполните все поля" in body or "Заполните все поля" in msg:
                     print(f"[{idx}] ERR {oid}: {body or msg[:150]}", flush=True)
                     errors += 1
@@ -111,7 +111,7 @@ def main():
         if idx % 10 == 0:
             print(f"[{idx}/{len(lots)}] обновлено={done} ошибок={errors}", flush=True)
             gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
-        time.sleep(1.0)
+        time.sleep(4.0)
     gshop.LINKS_FILE.write_text(json.dumps(links, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"ГОТОВО: обновлено {done}, ошибок {errors} из {len(lots)}", flush=True)
 

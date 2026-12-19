@@ -248,9 +248,9 @@ def main() -> None:
     check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1],
           "GufeShop: ответ на отзыв без фразы про ПК")
     bonus_txt = gf.sent[-1][1]
-    check(first_item["title"] in bonus_txt and "GufeShop Bonus Pack" in bonus_txt and
-          "Приходите ещё" in bonus_txt and "Коплю на компьютер" not in bonus_txt and "anmroom" not in bonus_txt,
-          "GufeShop: бонусное сообщение содержит товар, бонус, «Приходите ещё», без донатов и чужих ссылок")
+    check(first_item["title"] in bonus_txt and "Ng-z47cIsSkDrg" in bonus_txt and "t.me/anmroom" in bonus_txt and
+          "Приходите ещё" in bonus_txt and "Коплю на компьютер" not in bonus_txt,
+          "GufeShop: бонус после отзыва содержит товар, ссылки 18К и ТГК, «Приходите ещё», без донатов")
     check(gshop.process_reviews(gf) == 0, "GufeShop: бонус не выдаётся повторно")
 
     # автопополнение лота

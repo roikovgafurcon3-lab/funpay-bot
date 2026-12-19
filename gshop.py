@@ -145,10 +145,11 @@ def _order_message(item: dict, order_id: str, buyer: str) -> str:
 def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
     title = item.get("title") if item else "цифровой товар GufeShop"
     return (
-        f"🎁 Спасибо за отзыв! Ваш бонус — GufeShop Bonus Pack (реальные аватарки).\n\n"
+        f"🎁 Спасибо за отзыв! Ваш бонус — паки аватарок:\n\n"
         f"🛍 Вы покупали: {title} (заказ #{order_id})\n"
-        f"🔗 Скачать архив: {BONUS_URL}\n"
-        f"⚙️ Распакуйте архив и пользуйтесь — устанавливать ничего не нужно.\n\n"
+        f"🔗 ПАК 18К АВАТАРОК: https://disk.yandex.ru/d/Ng-z47cIsSkDrg\n"
+        f"🔗 БОЛЕЕ 29К АВАТАРОК В СТИЛЕ АНИМЕ: https://t.me/anmroom\n"
+        f"⚙️ Переходите по ссылкам и выбирайте аватарки — всё готово к использованию.\n\n"
         f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
         f"Приходите ещё! Будем рады видеть вас снова! 🙌"
     )
