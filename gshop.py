@@ -463,11 +463,10 @@ def sync_stock_from_files(force: bool = False) -> str:
         kv_key = f"stock_file_hash:{kind}"
         if not force and db.get_kv(kv_key) == digest:
             continue
-        db.clear_accounts(kind)
-        added = db.add_accounts(rows, kind=kind)
+        added, removed = db.sync_accounts(rows, kind)
         db.set_kv(kv_key, digest)
-        out.append(f"{filename}: склад {kind} заменён, загружено {added}")
-        notifier.send(f"♻️ Склад {kind} обновлён из {filename}: {added} аккаунтов")
+        out.append(f"{filename}: склад {kind} обновлён (+{added}, удалено {removed})")
+        notifier.send(f"♻️ Склад {kind} обновлён из {filename}: +{added}, удалено {removed}")
     return "; ".join(out) if out else "склад актуален"
 
 

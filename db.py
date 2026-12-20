@@ -92,6 +92,35 @@ def add_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> int:
             conn.close()
 
 
+def sync_accounts(rows: list[tuple[str, str, str]], kind: str) -> tuple[int, int]:
+    """Приводит склад kind к списку из rows: лишние удаляет, недостающие добавляет.
+    Статусы уже существующих (например, sold) сохраняются.
+    Возвращает (добавлено, удалено)."""
+    now = int(time.time())
+    logins = {r[0] for r in rows}
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute("SELECT login FROM accounts WHERE kind = ?", (kind,))
+            old = {r["login"] for r in cur.fetchall()}
+            removed = 0
+            for login in old - logins:
+                conn.execute("DELETE FROM accounts WHERE kind = ? AND login = ?", (kind, login))
+                removed += 1
+            added = 0
+            for login, password, extra in rows:
+                if login in old:
+                    conn.execute("UPDATE accounts SET password = ?, extra = ? WHERE kind = ? AND login = ?",
+                                 (password, extra, kind, login))
+                    continue
+                conn.execute("INSERT OR IGNORE INTO accounts(login, password, extra, kind, status, added_at) "
+                             "VALUES (?, ?, ?, ?, 'free', ?)", (login, password, extra, kind, now))
+                added += 1
+            return added, removed
+        finally:
+            conn.close()
+
+
 def clear_accounts(kind: str | None = None) -> int:
     """Удаляет аккаунты склада (все или только указанного kind)."""
     with _lock:
