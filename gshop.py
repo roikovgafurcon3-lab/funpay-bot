@@ -427,28 +427,68 @@ def stock_lines() -> str:
 
 # ===== автоимпорт склада из файлов (чтобы товары не заканчивались) =====
 
-def auto_import_stock() -> str:
-    """Если склад основных/бонусных аккаунтов пуст — подтягивает из txt-файлов."""
+def _stock_file_rows(filename: str) -> list[tuple[str, str, str]]:
     from import_stock import parse_line
+    path = BASE_DIR / filename
+    if not path.exists():
+        return []
+    rows = []
+    for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        parsed = parse_line(line.strip())
+        if parsed is not None:
+            rows.append(parsed)
+    return rows
+
+
+def _stock_hash(rows: list[tuple[str, str, str]]) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    for login, password, extra in rows:
+        h.update(f"{login}:{password}:{extra}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def sync_stock_from_files(force: bool = False) -> str:
+    """Файлы accounts_new.txt / bonus.txt — источник правды для склада.
+
+    Если содержимое файла изменилось (или force=True), склад этого типа
+    полностью заменяется аккаунтами из файла (старые удаляются).
+    """
     out = []
     for kind, filename in (("main", "accounts_new.txt"), ("bonus", "bonus.txt")):
-        path = BASE_DIR / filename
-        if not path.exists():
+        rows = _stock_file_rows(filename)
+        if not rows:
             continue
+        digest = _stock_hash(rows)
+        kv_key = f"stock_file_hash:{kind}"
+        if not force and db.get_kv(kv_key) == digest:
+            continue
+        db.clear_accounts(kind)
+        added = db.add_accounts(rows, kind=kind)
+        db.set_kv(kv_key, digest)
+        out.append(f"{filename}: склад {kind} заменён, загружено {added}")
+        notifier.send(f"♻️ Склад {kind} обновлён из {filename}: {added} аккаунтов")
+    return "; ".join(out) if out else "склад актуален"
+
+
+def auto_import_stock() -> str:
+    """Синхронизирует склад с txt-файлами; при нехватке — добирает из них."""
+    out = []
+    synced = sync_stock_from_files(force=False)
+    if synced != "склад актуален":
+        out.append(synced)
+    for kind, filename in (("main", "accounts_new.txt"), ("bonus", "bonus.txt")):
         free = db.free_count(kind)
         if free > 5:
             continue
-        rows = []
-        for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            parsed = parse_line(line.strip())
-            if parsed is not None:
-                rows.append(parsed)
+        rows = _stock_file_rows(filename)
         if not rows:
             notifier.send(f"⚠️ Склад {kind} пуст, а файл {filename} не найден/пуст — пополни вручную.")
             continue
         added = db.add_accounts(rows, kind=kind)
-        out.append(f"{filename}: +{added} ({kind})")
-        notifier.send(f"♻️ Автопополнение склада {kind}: добавлено {added} из {filename}")
+        if added:
+            out.append(f"{filename}: +{added} ({kind})")
+            notifier.send(f"♻️ Автопополнение склада {kind}: добавлено {added} из {filename}")
     return "; ".join(out) if out else "склад в норме"
 
 

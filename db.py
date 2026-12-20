@@ -92,6 +92,20 @@ def add_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> int:
             conn.close()
 
 
+def clear_accounts(kind: str | None = None) -> int:
+    """Удаляет аккаунты склада (все или только указанного kind)."""
+    with _lock:
+        conn = _connect()
+        try:
+            if kind:
+                cur = conn.execute("DELETE FROM accounts WHERE kind = ?", (kind,))
+            else:
+                cur = conn.execute("DELETE FROM accounts")
+            return cur.rowcount
+        finally:
+            conn.close()
+
+
 def free_count(kind: str = "main") -> int:
     with _lock:
         conn = _connect()
