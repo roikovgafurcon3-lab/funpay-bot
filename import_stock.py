@@ -10,6 +10,7 @@
   python3 import_stock.py accounts.txt                # основные аккаунты
   python3 import_stock.py bonus.txt --kind bonus      # бонусные (за отзыв)
   python3 import_stock.py --show                      # показать остатки
+  python3 import_stock.py accounts.txt --check        # проверить, что будет загружено (без записи)
 """
 from __future__ import annotations
 
@@ -73,11 +74,23 @@ def main() -> None:
         rows.append(parsed)
 
     db.init_db()
+    report = db.check_accounts(rows, kind=kind)
+    print(f"Файл: {path}")
+    print(f"Строк в файле: {len(rows)}")
+    print(f"  новых: {len(report['new'])}")
+    print(f"  уже есть на складе: {len(report['existing'])}")
+    print(f"  уже проданы раньше (не загружаем): {len(report['sold'])}")
+    print(f"  дубликатов внутри файла: {len(report['duplicates'])}")
+    if report["sold"]:
+        sample = ", ".join(report["sold"][:5])
+        print(f"  проданные, примеры: {sample}{' ...' if len(report['sold']) > 5 else ''}")
+    if "--check" in args:
+        print("Режим проверки: ничего не записано.")
+        return
     before = db.free_count(kind)
     added = db.add_accounts(rows, kind=kind)
     after = db.free_count(kind)
-    print(f"Файл: {path}")
-    print(f"Строк к загрузке: {len(rows)}, добавлено новых: {added}, пропущено строк: {skipped}")
+    print(f"Добавлено новых: {added}, пропущено строк: {skipped}")
     print(f"Склад '{kind}': свободно было {before}, стало {after}")
 
 

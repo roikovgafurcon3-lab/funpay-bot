@@ -47,6 +47,16 @@ def main() -> None:
     check(db.free_count("main") == 2, "свободных основных: 2")
     check(db.free_count("bonus") == 1, "свободных бонусных: 1")
 
+    # защита от повторной загрузки: проданный аккаунт больше не добавляется
+    db.add_accounts([("soldhist@gmail.com", "p", "")], "test")
+    sold_acc = db.take_account("HIST-1", "test")
+    check(sold_acc is not None and sold_acc["login"] == "soldhist@gmail.com", "тестовый аккаунт продан")
+    check(db.add_accounts([("soldhist@gmail.com", "p", "")], "test") == 0,
+          "проданный аккаунт повторно не загружается")
+    rep = db.check_accounts([("soldhist@gmail.com", "p", ""), ("newhist@gmail.com", "p", "")], "test")
+    check("soldhist@gmail.com" in rep["sold"] and "newhist@gmail.com" in rep["new"],
+          "проверка склада показывает проданные и новые аккаунты")
+
     client = make_client()
     client.connect()
 

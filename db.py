@@ -24,6 +24,19 @@ CREATE TABLE IF NOT EXISTS accounts (
 );
 CREATE INDEX IF NOT EXISTS idx_accounts_kind_status ON accounts(kind, status);
 
+-- Все аккаунты, которые когда-либо были на складе.
+-- Нужна, чтобы случайно не загрузить проданный аккаунт повторно.
+CREATE TABLE IF NOT EXISTS account_history (
+    login TEXT PRIMARY KEY,
+    kind TEXT NOT NULL DEFAULT 'main',
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'free',   -- free | sold
+    order_id TEXT,
+    sold_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_account_history_status ON account_history(status);
+
 CREATE TABLE IF NOT EXISTS orders (
     order_id TEXT PRIMARY KEY,
     buyer TEXT,
@@ -70,24 +83,101 @@ def init_db() -> None:
         conn = _connect()
         try:
             conn.executescript(SCHEMA)
+            # переносим текущий склад в историю (для баз, созданных до обновления)
+            conn.execute(
+                "INSERT OR IGNORE INTO account_history(login, kind, first_seen, last_seen, status, order_id, sold_at) "
+                "SELECT login, kind, added_at, added_at, status, order_id, sold_at FROM accounts"
+            )
         finally:
             conn.close()
 
 
 # ===== склад =====
 
-def add_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> int:
-    """Добавляет аккаунты (login, password, extra). Возвращает число новых записей."""
+def _is_really_sold_row(status: str | None, order_id: str | None) -> bool:
+    """Продан = есть реальный заказ. Служебные метки без заказа (LOT_MISSING и т.п.) не считаются."""
+    return status == "sold" and bool(order_id) and str(order_id) != "LOT_MISSING"
+
+
+def _history_upsert(conn, login: str, kind: str, status: str = "free",
+                   order_id: str | None = None, sold_at: int | None = None) -> None:
     now = int(time.time())
+    conn.execute(
+        "INSERT INTO account_history(login, kind, first_seen, last_seen, status, order_id, sold_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(login) DO UPDATE SET "
+        "  last_seen = excluded.last_seen, "
+        "  kind = excluded.kind, "
+        "  status = CASE WHEN account_history.status = 'sold' THEN 'sold' ELSE excluded.status END, "
+        "  order_id = COALESCE(account_history.order_id, excluded.order_id), "
+        "  sold_at = COALESCE(account_history.sold_at, excluded.sold_at)",
+        (login, kind, now, now, status, order_id, sold_at),
+    )
+
+
+def check_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> dict:
+    """Проверяет список перед загрузкой: что новое, что уже есть, что уже продано."""
     with _lock:
         conn = _connect()
         try:
-            cur = conn.executemany(
-                "INSERT OR IGNORE INTO accounts(login, password, extra, kind, status, added_at) "
-                "VALUES (?, ?, ?, ?, 'free', ?)",
-                [(login, password, extra, kind, now) for login, password, extra in rows],
-            )
-            return cur.rowcount
+            out = {"total": len(rows), "new": [], "existing": [], "sold": [], "duplicates": []}
+            seen = set()
+            for login, password, extra in rows:
+                if login in seen:
+                    out["duplicates"].append(login)
+                    continue
+                seen.add(login)
+                hist = conn.execute(
+                    "SELECT status, order_id FROM account_history WHERE login = ?", (login,)
+                ).fetchone()
+                if hist is not None and _is_really_sold_row(hist["status"], hist["order_id"]):
+                    out["sold"].append(login)
+                    continue
+                exists = conn.execute(
+                    "SELECT 1 FROM accounts WHERE login = ? LIMIT 1", (login,)
+                ).fetchone()
+                if exists is not None:
+                    out["existing"].append(login)
+                else:
+                    out["new"].append(login)
+            return out
+        finally:
+            conn.close()
+
+
+def add_accounts(rows: list[tuple[str, str, str]], kind: str = "main") -> int:
+    """Добавляет только новые и не проданные ранее аккаунты. Возвращает число добавленных."""
+    now = int(time.time())
+    added = 0
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for login, password, extra in rows:
+                hist = conn.execute(
+                    "SELECT status, order_id FROM account_history WHERE login = ?", (login,)
+                ).fetchone()
+                if hist is not None and _is_really_sold_row(hist["status"], hist["order_id"]):
+                    continue
+                exists = conn.execute(
+                    "SELECT 1 FROM accounts WHERE login = ? LIMIT 1", (login,)
+                ).fetchone()
+                if exists is not None:
+                    continue
+                conn.execute(
+                    "INSERT INTO accounts(login, password, extra, kind, status, added_at) "
+                    "VALUES (?, ?, ?, ?, 'free', ?)", (login, password, extra, kind, now)
+                )
+                _history_upsert(conn, login, kind, "free")
+                added += 1
+            conn.execute("COMMIT")
+            return added
+        except Exception:
+            try:
+                conn.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
         finally:
             conn.close()
 
@@ -108,13 +198,39 @@ def sync_accounts(rows: list[tuple[str, str, str]], kind: str) -> tuple[int, int
                 conn.execute("DELETE FROM accounts WHERE kind = ? AND login = ?", (kind, login))
                 removed += 1
             added = 0
+            skipped_sold = 0
             for login, password, extra in rows:
                 if login in old:
                     conn.execute("UPDATE accounts SET password = ?, extra = ? WHERE kind = ? AND login = ?",
                                  (password, extra, kind, login))
+                    conn.execute(
+                        "UPDATE accounts SET status = 'free', order_id = NULL, sold_at = NULL "
+                        "WHERE kind = ? AND login = ? AND status = 'sold' "
+                        "AND (order_id IS NULL OR order_id = '' OR order_id = 'LOT_MISSING')",
+                        (kind, login),
+                    )
+                    conn.execute(
+                        "UPDATE account_history SET status = 'free', order_id = NULL, sold_at = NULL "
+                        "WHERE login = ? AND status = 'sold' "
+                        "AND (order_id IS NULL OR order_id = '' OR order_id = 'LOT_MISSING')",
+                        (login,),
+                    )
+                    _history_upsert(conn, login, kind, "free")
                     continue
-                conn.execute("INSERT OR IGNORE INTO accounts(login, password, extra, kind, status, added_at) "
+                hist = conn.execute(
+                    "SELECT status, order_id FROM account_history WHERE login = ?", (login,)
+                ).fetchone()
+                if hist is not None and _is_really_sold_row(hist["status"], hist["order_id"]):
+                    skipped_sold += 1
+                    continue
+                other = conn.execute(
+                    "SELECT 1 FROM accounts WHERE login = ? LIMIT 1", (login,)
+                ).fetchone()
+                if other is not None:
+                    continue
+                conn.execute("INSERT INTO accounts(login, password, extra, kind, status, added_at) "
                              "VALUES (?, ?, ?, ?, 'free', ?)", (login, password, extra, kind, now))
+                _history_upsert(conn, login, kind, "free")
                 added += 1
             return added, removed
         finally:
@@ -187,10 +303,12 @@ def take_account(order_id: str, kind: str = "main") -> dict | None:
             if row is None:
                 conn.execute("ROLLBACK")
                 return None
+            sold_at = int(time.time())
             conn.execute(
                 "UPDATE accounts SET status = 'sold', order_id = ?, sold_at = ? WHERE id = ?",
-                (order_id, int(time.time()), row["id"]),
+                (order_id, sold_at, row["id"]),
             )
+            _history_upsert(conn, row["login"], row["kind"], "sold", str(order_id), sold_at)
             conn.execute("COMMIT")
             result = dict(row)
             result["status"] = "sold"
@@ -211,11 +329,16 @@ def mark_account_sold(account_id: int, order_id: str) -> bool:
     with _lock:
         conn = _connect()
         try:
+            sold_at = int(time.time())
             cur = conn.execute(
                 "UPDATE accounts SET status = 'sold', order_id = ?, sold_at = ? "
                 "WHERE id = ? AND status = 'free'",
-                (str(order_id), int(time.time()), account_id),
+                (str(order_id), sold_at, account_id),
             )
+            if cur.rowcount > 0 and str(order_id) != "LOT_MISSING":
+                row = conn.execute("SELECT login, kind FROM accounts WHERE id = ?", (account_id,)).fetchone()
+                if row is not None:
+                    _history_upsert(conn, row["login"], row["kind"], "sold", str(order_id), sold_at)
             return cur.rowcount > 0
         finally:
             conn.close()
@@ -226,10 +349,13 @@ def return_account(account_id: int) -> None:
     with _lock:
         conn = _connect()
         try:
+            row = conn.execute("SELECT login, kind FROM accounts WHERE id = ?", (account_id,)).fetchone()
             conn.execute(
                 "UPDATE accounts SET status = 'free', order_id = NULL, sold_at = NULL WHERE id = ?",
                 (account_id,),
             )
+            if row is not None:
+                _history_upsert(conn, row["login"], row["kind"], "free")
         finally:
             conn.close()
 
