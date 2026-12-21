@@ -44,6 +44,8 @@ HELP = (
     "/report — отчёт за сутки\n"
     "/add — загрузить основные аккаунты (для продажи)\n"
     "/bonus — загрузить бонусные аккаунты (за отзыв)\n"
+    "/check — проверить файл аккаунтов (ничего не добавляет)\n"
+    "/checkbonus — проверить файл бонусных аккаунтов\n"
     "/cancel — выйти из режима загрузки\n\n"
     "Аккаунты: /add или /bonus → текст login:password или файл .txt.\n"
     "После загрузки удали своё сообщение с паролями 🧹"
@@ -105,6 +107,17 @@ def _sync_lot(client) -> str:
         return "🔄 Склад пополнен, лот обновится автоматически при следующем подъёме."
 
 
+def _sold_block(sold: list[str], limit: int = 80) -> list[str]:
+    if not sold:
+        return []
+    lines = [f"Список уже проданных ({len(sold)}):"]
+    for login in sold[:limit]:
+        lines.append(f"• {login}")
+    if len(sold) > limit:
+        lines.append(f"… и ещё {len(sold) - limit}")
+    return lines
+
+
 def process_accounts(client, kind: str, text: str) -> str:
     """Добавляет аккаунты на склад и возвращает ответ для Telegram."""
     rows, invalid = parse_accounts(text)
@@ -114,18 +127,21 @@ def process_accounts(client, kind: str, text: str) -> str:
             "Формат: одна строка = login:password, например:\n"
             "mail@gmail.com:parol123"
         )
+    report = db.check_accounts(rows, kind=kind)
     before = db.free_count(kind)
     added = db.add_accounts(rows, kind=kind)
     after = db.free_count(kind)
-    dup = len(rows) - added
 
     lines = [
         f"✅ Загружено ({KIND_LABEL.get(kind, kind)})",
         f"Принято строк: {len(rows)}",
         f"Новых добавлено: {added}",
     ]
-    if dup:
-        lines.append(f"Уже были в базе (пропущены): {dup}")
+    if report["existing"]:
+        lines.append(f"Уже есть на складе (пропущены): {len(report['existing'])}")
+    lines += _sold_block(report["sold"])
+    if report["duplicates"]:
+        lines.append(f"Дубликаты внутри файла: {len(report['duplicates'])}")
     if invalid:
         lines.append(f"Непонятных строк: {invalid}")
     lines.append(f"Свободно на складе: было {before}, стало {after}")
@@ -135,6 +151,29 @@ def process_accounts(client, kind: str, text: str) -> str:
         "\nМожно прислать ещё аккаунты или выйти из режима: /cancel\n"
         "🧹 Не забудь удалить своё сообщение с паролями из чата."
     )
+    return "\n".join(lines)
+
+
+def check_accounts_report(kind: str, text: str) -> str:
+    """Проверяет список аккаунтов без записи на склад."""
+    rows, invalid = parse_accounts(text)
+    if not rows:
+        return ("❌ Не нашёл ни одного аккаунта.\n"
+                "Формат: одна строка = login:password.")
+    report = db.check_accounts(rows, kind=kind)
+    lines = [
+        f"🔍 Проверка ({KIND_LABEL.get(kind, kind)}) — ничего не добавляю",
+        f"Принято строк: {len(rows)}",
+        f"Новых: {len(report['new'])}",
+        f"Уже на складе: {len(report['existing'])}",
+        f"Уже проданы ранее: {len(report['sold'])}",
+    ]
+    lines += _sold_block(report["sold"])
+    if report["duplicates"]:
+        lines.append(f"Дубликаты внутри файла: {len(report['duplicates'])}")
+    if invalid:
+        lines.append(f"Непонятных строк: {invalid}")
+    lines.append("\nМожно прислать ещё файл на проверку или /cancel.")
     return "\n".join(lines)
 
 
@@ -429,6 +468,25 @@ def _handle_update(client, upd: dict) -> None:
         notifier.send("Ок, вышёл из режима загрузки. /help — список команд.")
         return
 
+    if cmd in ("/check", "/checkbonus"):
+        kind = "main" if cmd == "/check" else "bonus"
+        mode = "check_" + kind
+        if rest or doc:
+            if doc:
+                try:
+                    content = _download_document(doc["file_id"])
+                except Exception as exc:
+                    notifier.send(f"❌ Не смог скачать файл: {exc}")
+                    return
+                notifier.send(check_accounts_report(kind, content))
+            else:
+                notifier.send(check_accounts_report(kind, rest))
+            _set_wait(mode)
+            return
+        _set_wait(mode)
+        notifier.send("🔍 Жду файл или текст логинов для проверки (ничего не добавляю).\n/cancel — отмена.")
+        return
+
     if cmd in ("/add", "/bonus"):
         kind = "main" if cmd == "/add" else "bonus"
         if rest or doc:
@@ -461,9 +519,15 @@ def _handle_update(client, upd: dict) -> None:
             except Exception as exc:
                 notifier.send(f"❌ Не смог скачать файл: {exc}")
                 return
-            notifier.send(process_accounts(client, wait, content))
+            if wait in ("check_main", "check_bonus"):
+                notifier.send(check_accounts_report(wait.split("_", 1)[1], content))
+            else:
+                notifier.send(process_accounts(client, wait, content))
         elif text:
-            notifier.send(process_accounts(client, wait, text))
+            if wait in ("check_main", "check_bonus"):
+                notifier.send(check_accounts_report(wait.split("_", 1)[1], text))
+            else:
+                notifier.send(process_accounts(client, wait, text))
         else:
             notifier.send("Пришли аккаунты текстом или файлом .txt (или /cancel).")
         return
