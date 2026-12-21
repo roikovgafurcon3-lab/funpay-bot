@@ -127,19 +127,17 @@ def gshop_lots() -> list[dict]:
 def _order_message(item: dict, order_id: str, buyer: str) -> str:
   title = item.get("title") or "цифровой товар GufeShop"
   link = load_links().get(str(item.get("funpay_offer_id") or ""), "")
-  link_line = (f"🔗 Скачать архив: {link}\n" if link else "")
+  link_line = (f"🔗 Ссылка: {link}\n" if link else "")
   return (
     f"✅ Заказ #{order_id} выполнен!\n\n"
     f"🛍 Вы купили: {title}\n"
-    f"📦 Что входит: файлы и материалы согласно описанию лота + инструкция guide.md/README.\n"
     f"{link_line}"
-    f"⚡ Ссылка также приходит в чат автоматически (автовыдача FunPay / бот 24/7).\n"
-    f"⚙️ Скачайте архив, распакуйте и следуйте инструкции — займёт 5–15 минут.\n"
-    f"💬 Если ссылка не пришла или что-то не открывается — напишите в чат, поможем.\n\n"
+    f"⚙️ Откройте ссылку и скачайте материалы — без регистрации и без Telegram.\n"
+    f"💬 Если ссылка не открылась — напишите в чат, поможем.\n\n"
     f"🎁 За отзыв — бонус-пак реальных аватарок придёт сюда автоматически.\n"
     f"🏷 GufeShop — цифровые товары с автовыдачей 24/7.\n"
     f"Спасибо за покупку! Приходите ещё! 🙌"
-  ).replace("обонов", "обоев")
+  )
 
 
 def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
