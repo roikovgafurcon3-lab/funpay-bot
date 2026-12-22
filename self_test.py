@@ -168,49 +168,28 @@ def main() -> None:
   # ===== GufeShop: каталог, описания, бонус, отзывы, автопополнение =====
   import json as _json
   import re as _re
-  import zipfile
 
   cat = _json.loads((config.BASE_DIR / "gufe_catalog.json").read_text(encoding="utf-8"))
   check(len(cat) == 1000, "каталог: 1000 товаров")
   bad_titles = [c["title"] for c in cat if "gufeshop" in c["title"].lower() or _re.search(r"(?:^|\s)(?:#|№)\s*\d+", c["title"])]
   check(not bad_titles, "заголовки: нет GufeShop и номеров #123")
   descs = [c["description"] for c in cat]
-  check(len(set(descs)) == 1000, "описания: все 1000 уникальны")
-  check(min(len(d) for d in descs) >= 700, "описания: минимум 700 символов")
-  check(all("GufeShop" in d for d in descs), "описания: содержат GufeShop")
-  check(all("Что вы получаете" in d and "Приходите ещё" in d and "Бонус за отзыв" in d for d in descs),
-     "описания: структура (что получаете / бонус / приходите ещё)")
-  check(all("Коплю на компьютер" in d for d in descs), "описания: фраза про компьютер")
+  links = _json.loads((config.BASE_DIR / "gshop_links.json").read_text(encoding="utf-8"))
+  bad_desc = [c for c in cat
+              if any(x in (c.get("description") or "") for x in ("GufeShop", "Что вы получаете", "Коплю на компьютер", "Приходите ещё", "Бонус за отзыв"))]
+  check(not bad_desc, "описания: без ИИ-текстов и рекламных вставок")
+  check(all((c.get("description") or "").strip() == (c.get("title") or "").strip() for c in cat),
+        "описания: только название (ссылки выдаются после покупки)")
   check(sum(1 for c in cat if c.get("funpay_offer_id")) >= 142, "каталог: >=142 лота с offer_id")
+  check(not (config.BASE_DIR / "assets").exists(), "сгенерированные ассеты удалены")
 
-  for fn in ("message_auto.txt", "message_delivery.txt", "message_bonus.txt", "review_reply.txt", "review_reply_gshop.txt"):
+  for fn in ("lot_description.txt", "lot_description_en.txt", "message_auto.txt", "message_delivery.txt", "message_bonus.txt", "review_reply.txt", "review_reply_gshop.txt"):
     txt = (config.BASE_DIR / fn).read_text(encoding="utf-8")
-    check("Приходите ещё" in txt or "Приходите ещё" in txt, f"{fn}: есть «Приходите ещё»")
-  check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply.txt").read_text(encoding="utf-8"),
-     "review_reply: без фразы про компьютер")
-  check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
-     "review_reply_gshop: без фразы про компьютер")
+    check("Коплю на компьютер" not in txt and "Bonus Pack" not in txt, f"{fn}: без ИИ-слопа и донатов")
   check("Car Parking" not in (config.BASE_DIR / "review_reply.txt").read_text(encoding="utf-8"),
      "review_reply: без рекламы Car Parking")
   check("Car Parking" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
      "review_reply_gshop: без рекламы Car Parking")
-  check("Коплю на компьютер" not in (config.BASE_DIR / "message_bonus.txt").read_text(encoding="utf-8"),
-     "message_bonus: донаты убраны из бонуса за отзыв")
-  check("Коплю на компьютер" not in (config.BASE_DIR / "message_auto.txt").read_text(encoding="utf-8"),
-     "message_auto: без фразы про компьютер")
-
-  # бонус-пак
-  bonus_zip = config.BASE_DIR / "assets" / "gufe_bonus_pack.zip"
-  check(bonus_zip.exists(), "бонус-пак существует")
-  with zipfile.ZipFile(bonus_zip) as zf:
-    names = zf.namelist()
-  check(sum(1 for n in names if n.startswith("avatars/avatar_")) >= 20, "бонус-пак из доки: аватарки внутри")
-  check(any(n == "README.md" for n in names), "бонус-пак: README со ссылками из доки")
-  readme = zf_readme = ""
-  with zipfile.ZipFile(bonus_zip) as zf:
-    readme = zf.read("README.md").decode("utf-8", "ignore")
-  check("GufeShop Bonus Pack" in readme and "Приходите ещё" in readme,
-     "бонус-пак: README GufeShop без чужих ссылок")
 
   import gshop
   from funpay_client import NewOrderEvent
@@ -253,8 +232,8 @@ def main() -> None:
   ev = NewOrderEvent("GS-1", "buyer_g", 1, 1.0, title=first_item["title"])
   check(gshop.handle_new_order(gf, ev) is True, "GufeShop: заказ распознан")
   check(len(gf.sent) == 1 and first_item["title"] in gf.sent[0][1], "GufeShop: покупателю отправлено что купил")
-  check("Приходите ещё" in gf.sent[0][1] and "Коплю на компьютер" not in gf.sent[0][1],
-     "GufeShop: сообщение о покупке — вежливое, без фразы про ПК")
+  check("Ссылка:" in gf.sent[0][1] and "Коплю на компьютер" not in gf.sent[0][1],
+     "GufeShop: сообщение о покупке — только товар и ссылка")
   check(gshop.handle_new_order(gf, ev) is True and len(gf.sent) == 1, "GufeShop: повторный заказ не дублируется")
 
   n_bonus = gshop.process_reviews(gf)
@@ -263,8 +242,8 @@ def main() -> None:
      "GufeShop: ответ на отзыв без фразы про ПК")
   bonus_txt = gf.sent[-1][1]
   check(first_item["title"] in bonus_txt and "Ng-z47cIsSkDrg" in bonus_txt and "t.me/anmroom" not in bonus_txt and
-       "Приходите ещё" in bonus_txt and "Коплю на компьютер" not in bonus_txt,
-       "GufeShop: бонус после отзыва содержит товар, ссылку 18К, без ТГК, «Приходите ещё», без донатов")
+       "Bonus Pack" not in bonus_txt and "Коплю на компьютер" not in bonus_txt,
+       "GufeShop: бонус после отзыва содержит товар и реальную ссылку 18К аватарок")
   check(gshop.process_reviews(gf) == 0, "GufeShop: бонус не выдаётся повторно")
 
   # автопополнение лота
@@ -272,8 +251,11 @@ def main() -> None:
   check("автовыдача" in res or "наличие" in res or "название" in res, "GufeShop: автопополнение срабатывает при нуле")
   check(gf.lot["amount"] == 50 and len(gf.lot["secrets"]) == 50 and gf.lot["active"] is True,
      "GufeShop: лот пополнен (50 шт., 50 secrets, активен)")
-  check(gf.lot["title"] == first_item["title"] and gf.lot["description"] == first_item["description"],
-     "GufeShop: название/описание приведены к каталогу")
+  check(gf.lot["title"] == first_item["title"] and
+        gf.lot["description"] == first_item["title"],
+     "GufeShop: описание = только название (без ссылки)")
+  check(gf.lot["description_en"] == first_item["title"],
+     "GufeShop: английское описание = только название")
 
   # админка
   rpt = tg_cmd._cmd_report()

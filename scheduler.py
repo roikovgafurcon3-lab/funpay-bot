@@ -210,22 +210,3 @@ def gshop_loop(client, stop_event: threading.Event) -> None:
                 gshop.auto_import_stock()
             except Exception as exc:
                 log.warning("GufeShop auto_import: %s", exc)
-
-
-def telegraph_loop(client, stop_event: threading.Event) -> None:
-    """Постепенно публикует оставшиеся гайды на telegra.ph (с учётом FLOOD_WAIT)."""
-    wait_sec = 300
-    while not stop_event.wait(wait_sec):
-        try:
-            import publish_telegraph
-            done, flood = publish_telegraph.publish_pending(limit=8)
-            if flood:
-                wait_sec = min(max(flood + 30, 120), 3600)
-                log.info("telegraph: FLOOD_WAIT, следующая попытка через %s сек", wait_sec)
-            else:
-                if done:
-                    log.info("telegraph: опубликовано страниц: %s", done)
-                wait_sec = 1200
-        except Exception as exc:
-            log.warning("telegraph_loop: %s", exc)
-            wait_sec = 1200

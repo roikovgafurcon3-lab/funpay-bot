@@ -337,6 +337,7 @@ class FunPayClient:
             "auto_delivery": fl.get("auto_delivery") == "on",
             "secrets": [x.strip() for x in (fl.get("secrets") or "").splitlines() if x.strip()],
             "payment_msg": fl.get("fields[payment_msg][ru]") or "",
+            "payment_msg_en": fl.get("fields[payment_msg][en]") or "",
             "raw": f,
         }
 
