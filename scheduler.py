@@ -144,11 +144,6 @@ def review_loop(client, stop_event: threading.Event) -> None:
                 for order_id in pending:
                     if order_id in visible:
                         delivery.process_review(client, order_id)
-                        if not db.gshop_get_order(order_id):
-                            try:
-                                delivery.send_new_year_prompt(client, order_id)
-                            except Exception as exc:
-                                log.warning("NY prompt #%s: %s", order_id, exc)
         except Exception as exc:
             log.warning("Ошибка проверки отзывов: %s", exc)
         try:

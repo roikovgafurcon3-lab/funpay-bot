@@ -20,13 +20,6 @@ import gshop
 log = logging.getLogger("delivery")
 _delivery_lock = threading.RLock()
 
-NY_TEXT = (
-    "⁡⁡⁡🌲 Поздравляю Вас с наступающим Новым Годом! 🌲\n\n"
-    "🌟 Помогите мне осуществить мою новогоднюю мечту и набрать 500 отзывов до конца года!\n"
-    "🙏 Заранее благодарю за Ваше время и поддержку!"
-)
-
-
 def is_cpm_title(title: str) -> bool:
     t = " ".join(str(title or "").split()).lower()
     if not t:
@@ -548,32 +541,3 @@ def try_give_bonus(client, order_id: str) -> bool:
     process_review(client, order_id)
     row = db.get_order_row(order_id)
     return bool(row and row["bonus_given"])
-
-
-def send_new_year_prompt(client, order_id: str, info: dict | None = None) -> bool:
-    """После подтверждения заказа (CLOSED) и до отзыва — шлёт новогоднее сообщение один раз."""
-    order_id = str(order_id)
-    if db.get_kv(f"ny_sent:{order_id}"):
-        return False
-    if db.gshop_get_order(order_id):
-        return False  # GufeShop обрабатывается в gshop.process_reviews
-    row = db.get_order_row(order_id)
-    if row is None or not row["delivered"]:
-        return False
-    if info is None:
-        try:
-            info = client.order_info(order_id)
-        except Exception:
-            return False
-    status = (info.get("status") or "").upper()
-    if status != "CLOSED" or info.get("has_review"):
-        return False
-    try:
-        ok = client.send_to_buyer(info.get("buyer") or row.get("buyer") or "", NY_TEXT)
-    except Exception as exc:
-        log.warning("Новогоднее сообщение #%s: %s", order_id, exc)
-        ok = False
-    if ok:
-        db.set_kv(f"ny_sent:{order_id}", "1")
-        log.info("Заказ #%s: отправлено новогоднее сообщение (просьба оставить отзыв)", order_id)
-    return ok
