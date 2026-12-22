@@ -304,14 +304,13 @@ def sync_lot_item(client, item: dict, links: dict[str, str]) -> str:
     changes.append("описание")
   trying_secrets = False
   if not chat_only and not delivery_ok:
-    if not secrets or not auto:
-      if link:
-        secrets = [link] * 50
-        trying_secrets = True
-        changes.append("автовыдача (secrets)")
-      else:
-        changes.append("НЕТ ссылки")
-    if amount < 5:
+    if link and (not secrets or not auto or len(secrets) < 5):
+      secrets = [link] * 50
+      trying_secrets = True
+      changes.append("автовыдача (secrets)")
+    elif not link:
+      changes.append("НЕТ ссылки")
+    if trying_secrets:
       amount = 50
       changes.append("наличие→50")
   if not active:
