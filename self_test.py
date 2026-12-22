@@ -190,6 +190,10 @@ def main() -> None:
      "review_reply: без фразы про компьютер")
   check("Коплю на компьютер" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
      "review_reply_gshop: без фразы про компьютер")
+  check("Car Parking" not in (config.BASE_DIR / "review_reply.txt").read_text(encoding="utf-8"),
+     "review_reply: без рекламы Car Parking")
+  check("Car Parking" not in (config.BASE_DIR / "review_reply_gshop.txt").read_text(encoding="utf-8"),
+     "review_reply_gshop: без рекламы Car Parking")
   check("Коплю на компьютер" not in (config.BASE_DIR / "message_bonus.txt").read_text(encoding="utf-8"),
      "message_bonus: донаты убраны из бонуса за отзыв")
   check("Коплю на компьютер" not in (config.BASE_DIR / "message_auto.txt").read_text(encoding="utf-8"),
