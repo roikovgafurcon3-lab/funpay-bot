@@ -16,6 +16,7 @@ import config
 import db
 import notifier
 import gshop
+import review_reply as review_replies
 
 log = logging.getLogger("delivery")
 _delivery_lock = threading.RLock()
@@ -410,10 +411,12 @@ def reply_to_review(client, order_id: str, info: dict | None = None) -> bool:
         db.set_kv(f"review_reply:{order_id}", "1")
         return False
 
-    text = _render(
-        config.REVIEW_REPLY_FILE,
-        {"order_id": order_id, "buyer": info.get("buyer") or "",
-         "product": config.LOT_TITLE, "review_text": info.get("review_text") or ""},
+    text = review_replies.build_review_reply(
+        info.get("review_stars"),
+        buyer=info.get("buyer") or "",
+        order_id=order_id,
+        product=config.LOT_TITLE,
+        review_text=info.get("review_text") or "",
     )
     try:
         ok = client.reply_review(order_id, text)

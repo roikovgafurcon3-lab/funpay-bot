@@ -183,7 +183,7 @@ def main() -> None:
   check(sum(1 for c in cat if c.get("funpay_offer_id")) >= 142, "каталог: >=142 лота с offer_id")
   check(not (config.BASE_DIR / "assets").exists(), "сгенерированные ассеты удалены")
 
-  for fn in ("lot_description.txt", "lot_description_en.txt", "message_auto.txt", "message_delivery.txt", "message_bonus.txt", "review_reply.txt", "review_reply_gshop.txt"):
+  for fn in ("lot_description.txt", "lot_description_en.txt", "message_auto.txt", "message_delivery.txt", "message_bonus.txt", "review_reply.txt", "review_reply_negative.txt", "review_reply_gshop.txt"):
     txt = (config.BASE_DIR / fn).read_text(encoding="utf-8")
     check("Коплю на компьютер" not in txt and "Bonus Pack" not in txt, f"{fn}: без ИИ-слопа и донатов")
   check("Car Parking" not in (config.BASE_DIR / "review_reply.txt").read_text(encoding="utf-8"),
@@ -238,8 +238,20 @@ def main() -> None:
 
   n_bonus = gshop.process_reviews(gf)
   check(n_bonus == 1, "GufeShop: бонус за отзыв выдан")
-  check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1],
-     "GufeShop: ответ на отзыв без фразы про ПК")
+  check(len(gf.replies) == 1 and "Коплю на компьютер" not in gf.replies[0][1] and
+       "buyer_g" in gf.replies[0][1] and "5 звёзд" in gf.replies[0][1],
+       "GufeShop: новый ответ на отзыв (позитив, имя покупателя)")
+  import review_reply as _rr
+  pos_reply = _rr.build_review_reply(5, "bostaflux", "K6F1BCVW")
+  neg_reply = _rr.build_review_reply(1, "fdwdw", "K6F1BCVW")
+  check("bostaflux" in pos_reply and "5 звёзд" in pos_reply and "Заходите ещё" in pos_reply,
+       "Ответ на 5★: благодарность и имя")
+  check("fdwdw" in neg_reply and "#K6F1BCVW" in neg_reply and "!помощь" in neg_reply,
+       "Ответ на 1★: извинение, номер заказа и !помощь")
+  check(all(not any(ch in t for ch in "┌┐└┘│─") for t in (pos_reply, neg_reply)),
+       "Ответ на отзыв: без рамок")
+  check(all("http" not in t and "t.me" not in t and "Car Parking" not in t for t in (pos_reply, neg_reply)),
+       "Ответ на отзыв: без ссылок и рекламы")
   bonus_txt = gf.sent[-1][1]
   check(first_item["title"] in bonus_txt and "Ng-z47cIsSkDrg" in bonus_txt and "t.me/anmroom" not in bonus_txt and
        "Bonus Pack" not in bonus_txt and "Коплю на компьютер" not in bonus_txt,

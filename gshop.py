@@ -18,6 +18,7 @@ from pathlib import Path
 import config
 import db
 import notifier
+import review_reply as review_replies
 
 log = logging.getLogger("gshop")
 _lock = threading.RLock()
@@ -136,11 +137,8 @@ def _bonus_message(item: dict, order_id: str, buyer: str) -> str:
   return "\n".join(lines)
 
 
-def _review_reply() -> str:
-  fn = BASE_DIR / "review_reply_gshop.txt"
-  if fn.exists():
-    return fn.read_text(encoding="utf-8").strip()
-  return "Спасибо за отзыв!"
+def _review_reply(stars=0, buyer="", order_id="", rtext="") -> str:
+  return review_replies.build_review_reply(stars, buyer=buyer, order_id=order_id, review_text=rtext)
 
 
 # ===== заказы =====
@@ -240,7 +238,7 @@ def process_reviews(client) -> int:
         db.gshop_mark_reply(order_id)
       else:
         try:
-          ok = client.reply_review(order_id, _review_reply())
+          ok = client.reply_review(order_id, _review_reply(stars, buyer, order_id, rtext))
           if ok:
             db.gshop_mark_reply(order_id)
             log.info("GufeShop: ответ на отзыв #%s опубликован", order_id)
